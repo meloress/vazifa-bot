@@ -1,0 +1,62 @@
+# CLAUDE.md — Melores Vazifa boti
+
+**Ishni boshlashdan oldin `TZ.md` ni boshidan oxirigacha o'qing.** U yagona manba: biznes maqsad, kelishilgan
+qarorlar (§2), har bir oqimning aniq matnlari (§6), ball formulasi (§7), bosqichlar (§12) va ochiq savollar (§13).
+
+## Qat'iy qoidalar
+
+1. **Biznes qoidasini to'qimang.** TZ'da yo'q yoki §13 da ochiq bo'lsa — foydalanuvchidan so'rang (bosqich boshida,
+   bitta xabarda). Bu biznes tizimi: xodimlarning bali va oylik kuni shunga bog'liq.
+2. **Bosqichma-bosqich** (§12): F0 → F8. Har bosqich oxirida TZ §12 jadvalidagi holatni yangilang.
+3. **Ball formulasi Trello bot bilan bir xil** (`logic.py`, testlangan). O'zgartirmang; Trello botda o'zgarsa —
+   bu yerda ham, testi bilan.
+4. **Trello jadvallariga faqat 3 joyga yoziladi** (TZ §4.2): `kpi_logs`, `employees.next_payment_date`,
+   `employees.telegram_id` (faqat NULL bo'lsa). Ustun/jadval qo'shilmaydi.
+5. **`vazifa_*` jadvallari yaratilishidan oldin** Trello reposida `env.py` filtri qo'shilgan bo'lishi shart (TZ §11.1).
+6. **Hech qachon** Trello bot (@melorestrellobot) yoki Checklist bot tokeni bilan ishga tushirmang (`main.py` himoya qiladi).
+   Lokal sinov — alohida test bot tokeni bilan.
+7. Trello bot reposi (`C:\Users\Acer\Desktop\PROJEKTS\Trello bot`) production'da: u yerdagi o'zgarish faqat TZ §11
+   bo'yicha, push'dan oldin foydalanuvchidan ruxsat so'rang. Uning "Fasad seh" (`module="mebel"`) qismiga tegilmaydi.
+
+## Buyruqlar
+
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env          # BOT_TOKEN (test bot!), DATABASE_URL, MINIAPP_BASE_URL
+python main.py
+python tests/test_logic.py      # bazasiz tekshiruv -> OK
+set TEST_DATABASE_URL=postgresql://postgres:@127.0.0.1:PORT/vz_test
+python tests/test_flow.py       # uchidan-uchigacha (lokal Postgres) -> test_flow: OK
+node --check public/js/app.js
+```
+
+`test_flow.py` bazani NOLDAN quradi — faqat localhost'dagi `vz_test*` nomli bazani qabul qiladi. Lokal Postgres:
+`pip install pgserver` (faqat sinov uchun, requirements'ga kirmaydi), `pgserver.get_server(<papka>)`.
+
+Pytest yo'q — testlar oddiy `assert` skriptlari. Har yangi qoida uchun `assert` + sabotaj (TZ §14).
+
+## Tuzilma
+
+Checklist bot (`C:\Users\Acer\Desktop\checklist bot`) bilan bir xil: bitta jarayon (aiogram polling + aiohttp Mini App +
+APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u production'da ishlab turibdi).
+
+| Fayl | Nima |
+|---|---|
+| `logic.py` | sof funksiyalar (holat, ball, muddat, format) — TAYYOR |
+| `db.py` | Trello jadvallari xaritasi + `vazifa_*` jadvallari — TAYYOR |
+| `service.py` | baza so'rovlari (commit — chaqiruvchida) |
+| `handlers.py` | chat; catch-all `other` har doim ENG OXIRIDA |
+| `jobs.py` | `tick` (5 daq), statistika cron'lari |
+| `webapp.py` | Mini App API; har endpoint huquqni o'zi tekshiradi |
+| `public/` | Mini App (dizayn Trello/Checklist bilan bir xil) |
+
+## Bilish kerak (boshqa botlarda kuyib o'rganilgan)
+
+- `pool_pre_ping=True` — olib tashlamang (Railway proksisi ulanishni jim uzadi, so'rov abadiy osiladi).
+- aiohttp sub-app'da `request.app["bot"]` emas, `request.config_dict["bot"]`.
+- `add_static` "/" ga index.html bermaydi — alohida `_index` route bor.
+- Telegram WebView statikni keshlaydi — `no_cache` middleware bor; statik o'zgarsa `index.html` dagi `?v=` ni yangilang.
+- `<img src>` initData sarlavhasini yubormaydi — media `fetch` + `createObjectURL` bilan (TZ §10.4).
+- Railway auto-deploy ba'zan ishlamay qoladi — push'dan keyin deploy hash'ini tekshiring.
