@@ -627,6 +627,15 @@ Alohida ustun kerak bo'lsa — `test_daily_report.py` (40 belgi kenglik) bilan b
    select b.id, b.name, d.name, e.full_name from brigades b join departments d on d.id=b.department_id left join employees e on e.id=b.brigadier_id;
    select status, count(*) from tasks where task_type='misc' group by status;
    ```
+   **Natija (2026-11-29, faqat o'qish):** faol xodimlar 28 (worker 17, brigadier 3, seller 3, admin 2, supervisor 2,
+   observer 1), Telegram ulangan 25/28. Bo'limlar 26 ta: ko'rinadiganlari — `fasad_sex` modulida Zakas tushdi,
+   Kontrolniy zamer, Kroychi, Korpus, Fasad seh (id 81 — bo'lim nomi, modul emas), Korpus upakovka, Sklat, Dastavka,
+   Ustanovka, Laminoks, Raspil Muborak (`silent_penalty`); `mebel` modulida Shpon, Shkurka, Kraska (fasad_sex'dagi
+   bir xil nomlilari yashirin — ro'yxatda takror yo'q). `penalty_rules` — faqat global: [0,24) −1, [24,48) −1,
+   [48,72) −3, [72,96) −3, [96,∞) −5 (testdagi bilan bir xil). `app_settings`: ko'paytiruvchi 1.0,
+   `balls_per_day_shift` 5. Brigadalar 4: Kraska va Shkurka — Yoldoshov Elyor (bir brigadir, 2 brigada),
+   Shpon — Abrayev Ilhom, Raspil Muborak — Mohira Sulaymonova. Eski misc vazifalar: 0 (§11.3 da yopiladigan narsa
+   yo'q). `vazifa_*` jadvallari: hali yo'q.
 5. Sinov xodimi: foydalanuvchi Trello bot Mini App'ida "TEST Vazifa" xodimini (soxta telefon) qo'shadi — smoke
    testlarda haqiqiy xodimga ball yozilmasin.
 6. Railway: shu loyihada (truthful-prosperity) yangi servis, repo ulash, Variables: `BOT_TOKEN`, `DATABASE_URL`
