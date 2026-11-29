@@ -397,11 +397,10 @@ def general_stats_text(at: datetime, depts: list[tuple[str, int, int, int, int, 
     lines = [f"📊 <b>Vazifalar — hamma bo'limlar</b> · {fmt_dt(at)}",
              (f"Ochiq: {_counts(o, od, rv)}" if o else "Ochiq vazifa yo'q.") + f" · bugun yopildi: {cl}",
              f"{month.capitalize()} jarimasi: {fmt_ball(pen)} ball"]
-    rows = [d for d in depts if d[1] or d[4] or d[5]]
-    if rows:
+    if depts:  # TZ §8.5: hamma bo'limlar bo'yicha bir qatordan (bo'shi ham — "0")
         lines.append("")
         lines += [f"• {escape(n)} — {_counts(a, b, c)}" + (f" · yopildi {d}" if d else "")
-                  + (f" · {fmt_ball(p)}" if p else "") for n, a, b, c, d, p in rows]
+                  + (f" · {fmt_ball(p)}" if p else "") for n, a, b, c, d, p in depts]
     if top:
         lines += ["", "🔴 <b>Eng ko'p kechikkan:</b>"]
         lines += [f"{i}. #{tid} {escape(t)} — {escape(who)} · {late}" for i, (tid, t, who, late) in enumerate(top, 1)]

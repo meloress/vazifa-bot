@@ -447,9 +447,11 @@ async def _phase_overdue(session, s, now, out: _Out) -> None:
                 out.msgs.append((e.telegram_id, f"🔴 #{task.id} muddati o'tdi."
                                  + ("" if hide else " Har boshlangan soat uchun jarima ball yoziladi."),
                                  {}, (task.id, e.id)))
-            names = ", ".join(e.full_name for a, e in (await service.active_map(session, [task.id])).get(task.id, []))
+            active = (await service.active_map(session, [task.id])).get(task.id, [])
+            names = ", ".join(e.full_name for a, e in active)
             creator = await session.get(Employee, task.creator_id)
-            if creator and creator.telegram_id:
+            # o'ziga vazifa bergan bo'lsa — ijrochi xabari yetarli (TZ §3: bir hodisaga bir odamga bitta xabar)
+            if creator and creator.telegram_id and creator.id not in {e.id for a, e in people}:
                 out.msgs.append((creator.telegram_id, f"🔴 #{task.id} muddati o'tdi — {escape(names or '—')}",
                                  {"reply_markup": controls_kb(task)}, None))
             out.groups.append((task.department_id, f"🔴 #{task.id} kechikmoqda — {escape(names or '—')}"))
@@ -562,13 +564,15 @@ async def alert_rules(bot: Bot) -> None:
 
 # --- Statistika (TZ §8.5) -----------------------------------------------------------------
 
-def build_stats(data: dict, depts: dict[int, str], silent: set[int], now: datetime,
+def build_stats(data: dict, depts: dict[int, str], visible: set[int], silent: set[int], now: datetime,
                 ) -> tuple[dict[int | None, str], str]:
-    """(bo'lim -> bo'lim guruhi matni, umumiy matn). data — service.overview."""
+    """(bo'lim -> bo'lim guruhi matni, umumiy matn). data — service.overview; depts — HAMMA bo'lim
+    nomlari (yashiringan bo'limdagi eski vazifa ham o'z nomi bilan chiqsin); visible — har doim
+    ko'rsatiladigan bo'limlar (TZ §8.5: hamma bo'lim bir qatordan), qolganlari — faqat vazifasi bo'lsa."""
     by_dep: dict[int | None, list[VazifaTask]] = {}
     for t in data["open"]:
         by_dep.setdefault(t.department_id, []).append(t)
-    dep_ids = set(by_dep) | set(data["closed_today"]) | set(data["penalty"]) | set(depts)
+    dep_ids = set(by_dep) | set(data["closed_today"]) | set(data["penalty"]) | set(visible)
     per_dept, rows = {}, []
     for dep in sorted(dep_ids, key=lambda d: (d is None, depts.get(d, ""))):
         tasks = by_dep.get(dep, [])
@@ -580,7 +584,7 @@ def build_stats(data: dict, depts: dict[int, str], silent: set[int], now: dateti
                 c = people.setdefault(e.full_name, [0, 0])
                 c[0] += 1
                 c[1] += t in overdue
-        name = depts.get(dep, "Bo'limsiz (ofis)") if dep is not None else "Bo'limsiz (ofis)"
+        name = depts.get(dep, "?") if dep is not None else "Bo'limsiz (ofis)"
         penalty = data["penalty"].get(dep, 0.0)
         per_dept[dep] = logic.dept_stats_text(
             name, now, len(tasks), len(overdue), review, data["closed_today"].get(dep, 0),
@@ -605,13 +609,14 @@ async def send_stats(bot: Bot, hhmm: str | None = None) -> None:
         if s.last_stats_key == key:
             return
         data = await service.overview(session, now)
-        depts = {d.id: d.name for d in await service.departments(session)}
+        depts = await service.dept_names(session)
+        visible = {d.id for d in await service.departments(session)}
         silent = await service.silent_departments(session)
         groups = list((await session.execute(select(VazifaGroup.chat_id, VazifaGroup.department_id))).tuples())
         people = [e.telegram_id for e in await service.leaders(session)]
         s.last_stats_key = key
         await session.commit()
-    per_dept, general = build_stats(data, depts, silent, now)
+    per_dept, general = build_stats(data, depts, visible, silent, now)
     for chat_id, dep in groups:
         text = general if dep is None else per_dept.get(dep) or logic.dept_stats_text(
             depts.get(dep, "?"), now, 0, 0, 0, 0, None if dep in silent else 0.0, [])

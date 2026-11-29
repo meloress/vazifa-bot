@@ -169,7 +169,7 @@ assert "Ochiq vazifa yo'q." in silent and "jarima" not in silent and "ball" not 
 gen = general_stats_text(at, [("Kroychi", 7, 2, 1, 3, -1.25), ("Korpus", 0, 0, 0, 0, 0.0)],
                          [(12, "Eshik", "Ali", "7 soat kechikdi")])
 assert "Ochiq: 7 (🔴 2 · 📷 1) · bugun yopildi: 3" in gen and "Noyabr jarimasi: -1,25 ball" in gen
-assert "Korpus" not in gen and "1. #12 Eshik — Ali · 7 soat kechikdi" in gen
+assert "• Korpus — 0" in gen and "1. #12 Eshik — Ali · 7 soat kechikdi" in gen  # bo'sh bo'lim ham (TZ §8.5)
 assert "Ochiq vazifa yo'q." in general_stats_text(at, [], [])
 
 # --- Sozlamalar (TZ §9) ----------------------------------------------------------------

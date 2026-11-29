@@ -495,12 +495,18 @@ async def main():
     assert any(t.startswith(f"🆕 #{t7} Guruhli vazifa → Vali Sardorov") for t in fs.texts(-500)), fs.texts(-500)
     assert not any(f"#{t7}" in t for t in fs.texts(-501))  # bo'lim vazifasi umumiy guruhga emas
     fs.clear()
+    async with async_session() as s:  # yashirin bo'limdagi (eski) vazifa — o'z nomi bilan chiqsin
+        await service.create_task(s, await s.get(Employee, 2), 3, "Yashirin bo'lim vazifasi", None,
+                                  NOW[0] + timedelta(hours=5), 101, [], [], 6, "direct")
+        await s.commit()
     await asyncio.gather(jobs.send_stats(bot, "18:00"), jobs.send_stats(bot, "18:00"))
     dept_msgs = fs.texts(-500)
     assert len(dept_msgs) == 1 and dept_msgs[0].startswith("📊 <b>Vazifalar — Kroychi</b>"), dept_msgs
     assert "• Vali Sardorov — 1" in dept_msgs[0] and "jarimasi" in dept_msgs[0]
     gen = fs.texts(-501)
     assert len(gen) == 1 and "hamma bo'limlar" in gen[0] and "Raspil" in gen[0], gen
+    assert "• Yashirin — 1" in gen[0] and "• Kroychi —" in gen[0], gen  # TZ §8.5: hamma bo'lim bir qatordan
+    assert "• Bo'limsiz (ofis) — 1" in gen[0], gen
     for tg in (100, 101, 102):
         assert len([t for t in fs.texts(tg) if t.startswith("📊")]) == 1, tg
     assert not [t for t in fs.texts(104) if t.startswith("📊")]
@@ -540,6 +546,15 @@ async def main():
     await msg(101, text="/vazifalar")
     out = "\n".join(fs.texts(101)[-2:])
     assert "Men bergan ochiq vazifalar" in out and f"#{t7} Guruhli vazifa" in out, out
+
+    # ---- 11b. O'ziga vazifa: muddat o'tganda BITTA xabar (TZ §3) ----------------------------------
+    t9 = await create(100, "O'zimga eslatma", 0, "vz:emp:1")
+    await cb(100, f"vz:acc:{t9}")
+    travel(hours=3)
+    fs.clear()
+    await jobs.tick(bot)
+    mine9 = [t for t in fs.texts(100) if f"#{t9} muddati o'tdi" in t]
+    assert len(mine9) == 1, mine9
 
     # ---- 12. Mini App API (TZ §10) -------------------------------------------------------------
     import webapp
