@@ -660,5 +660,6 @@ def logic_rules():
             logic.Rule(96, None, -5)]
 
 
-asyncio.run(main())
-print("test_flow: OK")
+if __name__ == "__main__":
+    asyncio.run(main())
+    print("test_flow: OK")

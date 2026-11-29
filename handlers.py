@@ -622,7 +622,9 @@ async def on_refuse(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.answer(logic.already_text(task.status), show_alert=True)
         return
     if not logic.can_refuse(row.delivered_at, row.accepted_at, s.refuse_window_min, service.utcnow()):
-        await callback.answer(f"Rad etish vaqti o'tgan ({jobs._window(s.refuse_window_min)}).", show_alert=True)
+        await callback.answer(f"Rad etish vaqti o'tgan ({jobs._window(s.refuse_window_min)})."
+                              if s.refuse_window_min else "Rad etish o'chirilgan — vazifani qabul qilib, bajaring.",
+                              show_alert=True)
         return
     await state.clear()
     await state.set_state(Reason.refuse)

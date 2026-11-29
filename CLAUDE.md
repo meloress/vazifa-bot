@@ -29,6 +29,7 @@ python main.py
 python tests/test_logic.py      # bazasiz tekshiruv -> OK
 set TEST_DATABASE_URL=postgresql://postgres:@127.0.0.1:PORT/vz_test
 python tests/test_flow.py       # uchidan-uchigacha (lokal Postgres) -> test_flow: OK
+python tests/test_scenarios.py  # chekka holatlar, ruxsatlar, sozlamalar, guruh -> test_scenarios: OK
 node --check public/js/app.js
 ```
 
