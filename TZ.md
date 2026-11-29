@@ -586,10 +586,10 @@ Alohida ustun kerak bo'lsa — `test_daily_report.py` (40 belgi kenglik) bilan b
 
 | # | Bosqich | Qabul mezoni | Holat |
 |---|---|---|---|
-| F0 | Tayyorgarlik | quyidagi ro'yxat bajarilgan | ◐ p.1 ✔, §11.1 lokal ✔ (push — ruxsat kutilmoqda); p.2, §11.2, p.4–p.6 — foydalanuvchida |
-| F1 | Ishga tushish | haqiqiy admin /start → taniladi; Mini App ochiladi (Profil); `vazifa_*` jadvallari bor | ◐ kod ✔, lokal Postgres'da ✔; haqiqiy bot/baza — token va DATABASE_URL kutilmoqda |
-| F2 | Yaratish, yetkazish, qabul/rad | §6.1 TODO, §6.2–§6.5 to'liq; albom; ochmagan ijrochi ogohlantirishi | ◐ kod ✔, `test_flow` ✔ (2026-11-29) |
-| F3 | Muddat, eslatma, ball | §7, §8.2 (1–4); real bazada sinov xodimiga ball yozilib, keyin tozalangan | ◐ kod ✔, `test_flow` ✔; real baza smoke — "TEST Vazifa" xodimi kutilmoqda |
+| F0 | Tayyorgarlik | quyidagi ro'yxat bajarilgan | ◐ p.1 ✔, p.3 §11.1 ✔ (Trello `ee2949e`, deploy SUCCESS), p.4 ✔, p.5 — mavjud "Test raspil 2" (id 178) ishlatildi, p.6 ✔ (servis Vazifa-bot, test token bilan); qoldi: asosiy bot (p.2) va §11.2 Checklist username |
+| F1 | Ishga tushish | haqiqiy admin /start → taniladi; Mini App ochiladi (Profil); `vazifa_*` jadvallari bor | ✔ 2026-11-29: Railway'da test bot, admin /start'da tanildi (foydalanuvchi), 8 ta `vazifa_*` jadval |
+| F2 | Yaratish, yetkazish, qabul/rad | §6.1 TODO, §6.2–§6.5 to'liq; albom; ochmagan ijrochi ogohlantirishi | ◐ kod ✔, `test_flow` ✔ (2026-11-29); telefonda sinov kutilmoqda |
+| F3 | Muddat, eslatma, ball | §7, §8.2 (1–4); real bazada sinov xodimiga ball yozilib, keyin tozalangan | ✔ kod, `test_flow`; real baza smoke `_smoke_ball.py` (Test raspil 2: −0,42, oylik kuni, uzaytirishda o'chdi; ROLLBACK — iz yo'q) 2026-11-29 |
 | F4 | Tekshiruv va boshqaruv | §6.7 to'liq; §8.2 (5) | ◐ kod ✔, `test_flow` ✔ |
 | F5 | Brigadir | §6.6; rad etish brigadirga qaytadi | ◐ kod ✔, `test_flow` ✔ |
 | F6 | Guruhlar va statistika | §8.4, §8.5; ikki nusxada ikki marta yuborilmaydi | ◐ kod ✔, `test_flow` ✔ (parallel tick va statistika) |

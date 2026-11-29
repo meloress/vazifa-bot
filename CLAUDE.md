@@ -52,6 +52,19 @@ APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u prod
 | `webapp.py` | Mini App API; har endpoint huquqni o'zi tekshiradi |
 | `public/` | Mini App (dizayn Trello/Checklist bilan bir xil) |
 
+## Railway (2026-11-29)
+
+- Loyiha **truthful-prosperity**, environment `production`, servis **Vazifa-bot** (repo `meloress/vazifa-bot`,
+  `main`), domen https://vazifa-bot-production.up.railway.app. Push → avtomatik deploy; deploy hash'ini tekshiring:
+  `railway deployment list --service Vazifa-bot --json`.
+- Variables: `BOT_TOKEN` (foydalanuvchi qo'yadi — hozir TEST bot @tramplin5_bot), `DATABASE_URL` =
+  `${{Postgres-uhIt.DATABASE_URL}}` (Trello bazasi — **Postgres-uhIt**), `MINIAPP_BASE_URL` = domen.
+- `railway.json` YO'Q (Config as Code 2026-12-01 dan eskirgan): Railpack o'zi `python main.py` ni topadi,
+  Python — `.python-version` (3.11). Railway CLI 4.x loyihani ko'rmaydi — 5.x kerak.
+- Bitta token bir vaqtda faqat bitta joyda: Railway'da ishlab tursa, lokal `python main.py` YOQILMAYDI
+  (TelegramConflictError). Lokal sinov — Railway servisini to'xtatib yoki boshqa test token bilan.
+- Git: bu repoda `credential.https://github.com.username=meloress` (kompyuterda 6 ta GitHub akkaunti bor).
+
 ## Bilish kerak (boshqa botlarda kuyib o'rganilgan)
 
 - `pool_pre_ping=True` — olib tashlamang (Railway proksisi ulanishni jim uzadi, so'rov abadiy osiladi).
