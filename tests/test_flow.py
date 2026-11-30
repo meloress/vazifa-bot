@@ -532,16 +532,54 @@ async def main():
     copies = [c for c in fs.calls if isinstance(c, CopyMessages) and c.chat_id == 104]
     assert len(copies) == 1 and len(copies[0].message_ids) == 2
 
-    # ---- 10. Avtomatik qabul (rad etish oynasi o'tdi) ------------------------------------------------
+    # ---- 10. Qabul jarayoni (2026-11-30): 1- va 2-soatda yangi xabar, 3-soatda "10 daqiqadan keyin", 3:10 da qabul ----
+    async def r8():
+        return (await q(select(VazifaAssignee).where(VazifaAssignee.task_id == t8.id)))[0][0]
+
+    def mine8(prefix):
+        return [m for m in fs.calls if type(m).__name__ == "SendMessage" and m.chat_id == 104
+                and m.text.startswith(prefix)]
+
+    first_card = (await r8()).card_message_id
+    assert "Rad etish mumkin:" in fs.last(104).text and "(3 soat 10 daqiqa)" in fs.last(104).text, fs.last(104).text
     fs.clear()
-    travel(minutes=61)
+    travel(minutes=59)
     await jobs.tick(bot)
-    r8 = (await q(select(VazifaAssignee).where(VazifaAssignee.task_id == t8.id)))[0][0]
-    assert r8.accepted_at is not None and (await one(VazifaTask, t8.id)).status == "accepted"
-    edits = [c for c in fs.calls if type(c).__name__ == "EditMessageReplyMarkup" and c.chat_id == 104]
+    assert not mine8(f"🔔 #{t8.id}")
+    travel(minutes=1)
+    await jobs.tick(bot)
+    await jobs.tick(bot)  # ikkinchi tick — takror yo'q
+    n1 = mine8(f"🔔 #{t8.id} — vazifani hali qabul qilmadingiz.")
+    assert len(n1) == 1 and [b.callback_data for b in n1[0].reply_markup.inline_keyboard[0]] ==         [f"vz:acc:{t8.id}", f"vz:ref:{t8.id}"], n1
+    old = [c for c in fs.calls if type(c).__name__ == "EditMessageReplyMarkup" and c.chat_id == 104
+           and c.message_id == first_card]
+    assert old and old[-1].reply_markup is None  # eski xabardagi tugmalar olindi
+    assert (await r8()).card_message_id != first_card and (await r8()).nudges == 1
+    travel(hours=1)
+    await jobs.tick(bot)
+    assert len(mine8(f"🔔 #{t8.id}")) == 2
+    travel(hours=1)
+    await jobs.tick(bot)
+    warn = mine8(f"⚠️ #{t8.id} — 10 daqiqadan keyin avtomatik qabul qilinadi.")
+    assert len(warn) == 1 and len(mine8(f"🔔 #{t8.id}")) == 2 and (await r8()).accepted_at is None
+    await asyncio.gather(jobs.tick(bot), jobs.tick(bot))
+    assert len(mine8(f"⚠️ #{t8.id}")) == 1
+    travel(minutes=9)
+    await jobs.tick(bot)
+    assert (await r8()).accepted_at is None and (await one(VazifaTask, t8.id)).status == "sent"
+    travel(minutes=1)
+    await jobs.tick(bot)
+    row8 = await r8()
+    assert row8.accepted_at is not None and (await one(VazifaTask, t8.id)).status == "accepted"
+    edits = [c for c in fs.calls if type(c).__name__ == "EditMessageReplyMarkup" and c.chat_id == 104
+             and c.message_id == row8.card_message_id]
     assert edits and edits[-1].reply_markup.inline_keyboard[0][0].callback_data == f"vz:done:{t8.id}"
+    assert len(mine8(f"✅ #{t8.id} avtomatik qabul qilindi.")) == 1
     await cb(104, f"vz:ref:{t8.id}")
     assert (await one(VazifaTask, t8.id)).status == "accepted"
+    travel(hours=1)
+    await jobs.tick(bot)
+    assert len(mine8(f"🔔 #{t8.id}")) == 2 and len(mine8(f"✅ #{t8.id} avtomatik")) == 1  # qabuldan keyin jim
 
     # ---- 11. /vazifalar ----------------------------------------------------------------------------
     await msg(101, text="/vazifalar")
@@ -623,11 +661,11 @@ async def main():
     assert st == 409
     assert [r for r in await kpi(5) if f"#{t1.id} " in r[1]] == []
     st, s0 = await api(100, "GET", "/settings")
-    assert st == 200 and s0["refuse_window_min"] == 60
+    assert st == 200 and s0["refuse_window_min"] == 180
     st, err = await api(100, "PUT", "/settings", json={"overdue_repeat_hours": 99})
     assert st == 400 and err["error"] == "bad_overdue_repeat_hours"
     st, s1 = await api(100, "PUT", "/settings", json={"stats_times": ["8:30"], "deadline_presets": ["+1h"]})
-    assert st == 200 and s1["stats_times"] == ["08:30"] and s1["refuse_window_min"] == 60
+    assert st == 200 and s1["stats_times"] == ["08:30"] and s1["refuse_window_min"] == 180
     st, _ = await api(101, "PUT", "/settings", json={})
     assert st == 403
     st, grp = await api(100, "GET", "/groups")

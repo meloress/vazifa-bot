@@ -605,7 +605,7 @@ async function screenSettings() {
   setScreen(`
     <p class="page-title">Sozlamalar</p>
     <p class="section-lbl">Vazifa</p>
-    ${num("f-refuse", "Rad etish oynasi (daqiqa)", s.refuse_window_min, 1440, "Kodeks: 1 soat (60). 0 — rad etib bo'lmaydi. Oyna o'tsa vazifa avtomatik qabul qilinadi.")}
+    ${num("f-refuse", "Rad etish oynasi (daqiqa)", s.refuse_window_min, 1440, "Standart: 3 soat (180). Shu vaqt ichida har soatda eslatma, oxirida «10 daqiqadan keyin avtomatik qabul qilinadi», keyin avtomatik qabul. 0 — rad etib bo'lmaydi, darhol qabul.")}
     <div class="field"><label>Muddat tugmalari</label>
       <input id="f-presets" value="${esc(s.deadline_presets.join(", "))}" /></div>
     <p class="hint">Vergul bilan, 1–8 ta: «+2h» (2 soat), «+30m» (30 daqiqa), «today 18:00» (bugun), «tomorrow 12:00» (ertaga).</p>

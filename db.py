@@ -162,6 +162,8 @@ class VazifaAssignee(Base):
     removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Ijrochi chatidagi vazifa kartasi (tugmalarini yangilash uchun).
     card_message_id: Mapped[int | None] = mapped_column(Integer)
+    # Qabul eslatmalaridan nechtasi yuborildi (logic.accept_stage) — ikki marta yuborilmasin (TZ §8.7).
+    nudges: Mapped[int] = mapped_column(Integer, server_default="0")
 
 
 class VazifaEvent(Base):
@@ -250,7 +252,7 @@ class VazifaSettings(Base):
     __tablename__ = "vazifa_settings"
 
     id: Mapped[int] = mapped_column(primary_key=True)  # doim 1
-    refuse_window_min: Mapped[int] = mapped_column(Integer, server_default="60")  # kodeks: 1 soat
+    refuse_window_min: Mapped[int] = mapped_column(Integer, server_default="180")  # 3 soat (2026-11-30)
     deadline_presets: Mapped[list[str]] = mapped_column(
         ARRAY(String(20)), server_default="{+2h,+4h,\"today 18:00\",\"tomorrow 12:00\",\"tomorrow 18:00\"}")
     warn_before_min: Mapped[int] = mapped_column(Integer, server_default="60")  # 0 = ogohlantirish yo'q
@@ -266,7 +268,9 @@ OWN_TABLES = [m.__table__ for m in (VazifaTask, VazifaAssignee, VazifaEvent, Vaz
 
 # create_all mavjud jadvalga ustun qo'shmaydi — keyin qo'shilgan ustunlar shu yerga
 # (idempotent: "ADD COLUMN IF NOT EXISTS ..."), Checklist botdagi kabi.
-_ADDED_COLUMNS: list[str] = []
+_ADDED_COLUMNS: list[str] = [
+    "ALTER TABLE vazifa_assignees ADD COLUMN IF NOT EXISTS nudges integer NOT NULL DEFAULT 0",
+]
 
 
 async def init_db() -> None:

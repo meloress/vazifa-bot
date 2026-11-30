@@ -24,7 +24,7 @@ from aiogram.exceptions import (TelegramBadRequest, TelegramForbiddenError, Tele
                                 TelegramRetryAfter)
 from aiogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonDefault, MenuButtonWebApp,
                            Message, WebAppInfo)
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from config import settings
 from db import Employee, VazifaAssignee, VazifaGroup, VazifaTask, async_session
@@ -35,7 +35,7 @@ import service
 logger = logging.getLogger(__name__)
 SEND_GAP = 0.05  # Telegram: ~30 xabar/soniya
 GROUP_GAP = 3.5  # guruhga: ~20 xabar/daqiqa (Trello botdagi order_topics SEND_GAP_SECONDS)
-TICK_MINUTES = 5
+TICK_MINUTES = 1  # qabul ogohlantirishi "10 daqiqadan keyin" — aniq bo'lsin
 TOP_LATE = 10
 SCHEDULER = None  # main.py o'rnatadi
 BOT_USERNAME = ""  # main.py o'rnatadi (t.me/<bot>?start=v12 havolasi uchun)
@@ -242,7 +242,8 @@ def refused_kb(task_id: int, by_brigadier: bool) -> InlineKeyboardMarkup:
 # --- Kartalar matni -------------------------------------------------------------------
 
 def _window(minutes: int) -> str:
-    return f"{minutes // 60} soat" if minutes % 60 == 0 else f"{minutes} daqiqa"
+    h, m = divmod(minutes, 60)
+    return " ".join(p for p in (f"{h} soat" if h else "", f"{m} daqiqa" if m or not h else "") if p)
 
 
 def _body(task: VazifaTask, limit: int) -> str:
@@ -318,10 +319,11 @@ async def deliver(bot: Bot, assignee_id: int, notify_creator_on_fail: bool = Tru
                 # Matn ham, tanish media ham yo'q (masalan, joylashuv) — asl xabarning o'zi kerak
                 status = await copy_or_resend(bot, emp.telegram_id, task.source_chat_id, task.source_message_ids, [])
             if status != "blocked":
-                refuse_until = (now + timedelta(minutes=s.refuse_window_min)) if s.refuse_window_min > 0 else None
+                total = logic.accept_total_min(s.refuse_window_min)
+                refuse_until = (now + timedelta(minutes=total)) if total > 0 else None
                 msg = await send_msg(bot, emp.telegram_id,
                                      assignee_card(task, dept, creator.full_name, now, refuse_until,
-                                                   s.refuse_window_min, attach_missing=status == "missing"),
+                                                   total, attach_missing=status == "missing"),
                                      reply_markup=assignee_kb(task.id, row.kind, False, refuse_until is not None))
         if msg is not None:
             service.mark_delivered(session, row, msg.message_id, now)
@@ -379,6 +381,7 @@ class _Out:
         self.msgs: list[tuple[int, str, dict, tuple | None]] = []  # (chat, matn, kwargs, (vazifa, xodim) | None)
         self.edits: list[tuple[int, int, InlineKeyboardMarkup | None]] = []
         self.groups: list[tuple[int | None, str]] = []
+        self.cards: list[tuple[int, int, str, InlineKeyboardMarkup, tuple]] = []  # (qator, chat, matn, tugma, meta)
 
 
 async def _locked_tasks(session, *where) -> list[VazifaTask]:
@@ -397,21 +400,59 @@ async def _delivered_active(session, task_id: int) -> list[tuple[VazifaAssignee,
     return [(a, e) for a, e in m.get(task_id, []) if a.delivered_at is not None and e.telegram_id and e.is_active]
 
 
-async def _phase_auto_accept(session, s, now, out: _Out) -> None:
-    """1) Rad etish oynasi o'tdi — avtomatik qabul (TZ §6.5)."""
-    cutoff = now - timedelta(minutes=s.refuse_window_min)
+async def _pending_rows(session, *where) -> list[tuple[VazifaAssignee, VazifaTask]]:
+    """Yetib borgan, hali qabul/rad qilinmagan faol ijrochilar (vazifasi qulflangan)."""
     ids = list(await session.scalars(select(VazifaAssignee.id).join(VazifaTask, VazifaTask.id == VazifaAssignee.task_id)
                                      .where(VazifaAssignee.removed_at.is_(None), VazifaAssignee.accepted_at.is_(None),
                                             VazifaAssignee.delivered_at.is_not(None),
-                                            VazifaAssignee.delivered_at <= cutoff,
-                                            VazifaTask.status.in_(RUNNING_STATUSES))))
+                                            VazifaTask.status.in_(RUNNING_STATUSES), *where)
+                                     .order_by(VazifaAssignee.id)))
+    out = []
     for aid in ids:
         row = await session.get(VazifaAssignee, aid)
         task = await service.lock_task(session, row.task_id)
         await session.refresh(row)
+        if row.removed_at is None and row.accepted_at is None and task.status in RUNNING_STATUSES:
+            out.append((row, task))
+    return out
+
+
+async def _phase_nudge(session, s, now, out: _Out) -> None:
+    """0) Qabul qilinmagan vazifa: oyna ichida har soatda yangi xabar, oyna tugaganda "10 daqiqadan keyin
+    avtomatik qabul qilinadi" (foydalanuvchi, 2026-11-30). Har xabarda [Qabul] [Rad]; eskisidan olinadi.
+    Kechikkan tick — faqat oxirgi bosqich xabari (bir nechtasi birdan emas)."""
+    if s.refuse_window_min <= 0:
+        return
+    first = now - timedelta(minutes=min(logic.ACCEPT_REMIND_MIN, s.refuse_window_min))
+    for row, task in await _pending_rows(session, VazifaAssignee.delivered_at <= first):
+        stage, total = logic.accept_stage(row.delivered_at, s.refuse_window_min, now)
+        if stage <= row.nudges:
+            continue
+        row.nudges = stage
+        emp = await session.get(Employee, row.employee_id)
+        if not (emp and emp.telegram_id):
+            continue
+        at = logic.local_now(row.delivered_at + timedelta(minutes=logic.accept_total_min(s.refuse_window_min)))
+        head = (f"⚠️ #{task.id} — {logic.ACCEPT_GRACE_MIN} daqiqadan keyin avtomatik qabul qilinadi."
+                if stage == total else f"🔔 #{task.id} — vazifani hali qabul qilmadingiz.")
+        tail = ("Rad etmoqchi bo'lsangiz — hozir bosing." if stage == total
+                else f"Qabul qiling yoki rad eting. Avtomatik qabul: {at.strftime('%H:%M')}.")
+        text = (f"{head}\n<b>{escape(task.title)}</b>\n"
+                f"Muddat: {fmt_dt(task.deadline)} ({fmt_left(task.deadline, now)})\n\n{tail}")
+        out.edits.append((emp.telegram_id, row.card_message_id, None))
+        out.cards.append((row.id, emp.telegram_id, text, assignee_kb(task.id, row.kind, False, True), (task.id, emp.id)))
+
+
+async def _phase_auto_accept(session, s, now, out: _Out) -> None:
+    """1) Avtomatik qabul: oyna + 10 daqiqa o'tdi, hech narsa bosilmadi (TZ §6.5)."""
+    cutoff = now - timedelta(minutes=logic.accept_total_min(s.refuse_window_min))
+    for row, task in await _pending_rows(session, VazifaAssignee.delivered_at <= cutoff):
         if service.accept(session, task, row, auto=True, now=now):
             emp = await session.get(Employee, row.employee_id)
             out.edits.append((emp.telegram_id, row.card_message_id, assignee_kb(task.id, row.kind, True, False)))
+            if emp.telegram_id and s.refuse_window_min > 0:  # 0 — darhol qabul, ogohlantirish ham bo'lmagan
+                out.msgs.append((emp.telegram_id, f"✅ #{task.id} avtomatik qabul qilindi. Bajargach — «📷 Bajarildi».",
+                                 {}, (task.id, emp.id)))
 
 
 def _at_text(deadline: datetime, now: datetime) -> str:
@@ -489,11 +530,11 @@ async def _phase_review(session, s, now, out: _Out) -> None:
                                               f"{hours} soatdan beri)", {"reply_markup": review_kb(task.id)}, None))
 
 
-PHASES = [_phase_auto_accept, _phase_warn, _phase_overdue, _phase_penalties, _phase_review]
+PHASES = [_phase_auto_accept, _phase_nudge, _phase_warn, _phase_overdue, _phase_penalties, _phase_review]
 
 
 async def tick(bot: Bot) -> None:
-    """Har 5 daqiqa. Har faza alohida SAVEPOINT + try/except (biri yiqilsa qolganlari ishlasin)."""
+    """Har daqiqa (TICK_MINUTES). Har faza alohida SAVEPOINT + try/except (biri yiqilsa qolganlari ishlasin)."""
     now = service.utcnow()
     out = _Out()
     async with async_session() as session:
@@ -510,6 +551,7 @@ async def tick(bot: Bot) -> None:
             out.msgs += part.msgs
             out.edits += part.edits
             out.groups += part.groups
+            out.cards += part.cards
         await session.commit()
     await flush(bot, out)
 
@@ -518,6 +560,15 @@ async def flush(bot: Bot, out: _Out) -> None:
     for chat_id, message_id, markup in out.edits:
         await edit_markup(bot, chat_id, message_id, markup)
     blocked = []
+    for row_id, chat_id, text, markup, meta in out.cards:  # yangi karta — tugmalar endi shu xabarda
+        msg = await send_msg(bot, chat_id, text, reply_markup=markup)
+        if msg is None:
+            blocked.append(meta)
+            continue
+        async with async_session() as session:
+            await session.execute(update(VazifaAssignee).where(VazifaAssignee.id == row_id)
+                                  .values(card_message_id=msg.message_id))
+            await session.commit()
     for chat_id, text, kwargs, meta in out.msgs:
         if not await send(bot, chat_id, text, **kwargs) and meta:
             blocked.append(meta)

@@ -73,13 +73,34 @@ def is_overdue(status: str, deadline: datetime, now: datetime) -> bool:
     return status in RUNNING_STATUSES and now > deadline
 
 
+# Qabul jarayoni (foydalanuvchi, 2026-11-30): oyna (refuse_window_min, standart 3 soat) ichida har soatda yangi
+# xabar; oyna tugaganda "10 daqiqadan keyin avtomatik qabul qilinadi"; yana 10 daqiqada — avtomatik qabul.
+ACCEPT_REMIND_MIN = 60
+ACCEPT_GRACE_MIN = 10
+
+
+def accept_total_min(window_min: int) -> int:
+    """Yetib borgandan avtomatik qabulgacha (shu vaqtgacha rad etish mumkin). 0 — rad etib bo'lmaydi."""
+    return window_min + ACCEPT_GRACE_MIN if window_min > 0 else 0
+
+
+def accept_stage(delivered_at: datetime, window_min: int, now: datetime) -> tuple[int, int]:
+    """(o'tgan bosqichlar soni, jami bosqich). Bosqichlar: oyna ichida har ACCEPT_REMIND_MIN da eslatma,
+    oxirgisi — oyna tugashi (ogohlantirish). Masalan 180 daq: 60, 120 — eslatma; 180 — ogohlantirish."""
+    if window_min <= 0:
+        return 0, 0
+    marks = list(range(ACCEPT_REMIND_MIN, window_min, ACCEPT_REMIND_MIN)) + [window_min]
+    elapsed = now - delivered_at
+    return sum(elapsed >= timedelta(minutes=m) for m in marks), len(marks)
+
+
 def can_refuse(delivered_at: datetime | None, accepted_at: datetime | None, window_min: int,
                now: datetime) -> bool:
-    """Rad etish faqat xabar YETIB BORGANDAN keyin `window_min` daqiqa ichida va
-    qabul qilinmagan bo'lsa (kodeks: "e'tiroz faqat 1 soat ichida")."""
+    """Rad etish faqat xabar YETIB BORGANDAN keyin, avtomatik qabulgacha (oyna + 10 daqiqa) va
+    qabul qilinmagan bo'lsa."""
     if delivered_at is None or accepted_at is not None:
         return False
-    return now < delivered_at + timedelta(minutes=window_min)
+    return now < delivered_at + timedelta(minutes=accept_total_min(window_min))
 
 
 # --- Kechikish va ball (TZ.md §7) ----------------------------------------------

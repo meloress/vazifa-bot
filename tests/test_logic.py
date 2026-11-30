@@ -87,8 +87,16 @@ assert is_overdue(SENT, deadline, deadline + H) and not is_overdue(REVIEW, deadl
 
 # Rad etish oynasi: yetib borgandan 60 daqiqa, qabul qilinmagan bo'lsa
 d = t0
-assert can_refuse(d, None, 60, d + timedelta(minutes=59))
-assert not can_refuse(d, None, 60, d + timedelta(minutes=60))
+assert can_refuse(d, None, 60, d + timedelta(minutes=69))     # oyna + 10 daqiqa (avtomatik qabulgacha)
+assert not can_refuse(d, None, 60, d + timedelta(minutes=70))
+assert can_refuse(d, None, 180, d + timedelta(minutes=189)) and not can_refuse(d, None, 180, d + timedelta(minutes=190))
+assert not can_refuse(d, None, 0, d)                          # 0 — rad etib bo'lmaydi
+# qabul bosqichlari (2026-11-30): 180 daq — 60, 120 eslatma, 180 ogohlantirish; 190 da avtomatik qabul
+from logic import accept_stage, accept_total_min  # noqa: E402
+assert [accept_stage(d, 180, d + timedelta(minutes=m)) for m in (0, 59, 60, 119, 120, 179, 180, 500)] ==     [(0, 3), (0, 3), (1, 3), (1, 3), (2, 3), (2, 3), (3, 3), (3, 3)]
+assert accept_stage(d, 60, d + timedelta(minutes=60)) == (1, 1) and accept_stage(d, 90, d + timedelta(minutes=90)) == (2, 2)
+assert accept_stage(d, 0, d + H) == (0, 0)
+assert accept_total_min(180) == 190 and accept_total_min(0) == 0
 assert not can_refuse(None, None, 60, d)               # hali yetib bormagan
 assert not can_refuse(d, d + H / 2, 60, d + H / 2)     # qabul qilingan
 

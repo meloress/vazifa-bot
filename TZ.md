@@ -298,7 +298,7 @@ Muddat: 29.11 18:00 (5 soat qoldi)
 Eshik qiyshiq — tuzatish
 {description, agar nomdan uzun bo'lsa}
 
-Rad etish mumkin: 13:05 gacha (1 soat).
+Rad etish mumkin: 15:15 gacha (3 soat 10 daqiqa).
 [✅ Qabul qildim] [❌ Rad etaman]
 [👥 Ishchiga berish]                ← faqat kind="brigadier"
 ```
@@ -311,9 +311,16 @@ Rad etish mumkin: 13:05 gacha (1 soat).
 
 - **Qabul** (`vz:acc:<task>`): `accepted_at=now`; vazifa `sent` bo'lsa → `accepted`; karta tugmalari:
   `[📷 Bajarildi]` (+ brigadirga `[👥 Ishchiga berish]`). Creator'ga xabar YO'Q (shovqin) — Mini App'da ko'rinadi.
-- **Avtomatik qabul**: `delivered_at + refuse_window_min` o'tgach, qabul ham, rad ham bosilmagan bo'lsa → `tick`
-  (§8.2) `accepted_at` qo'yadi, event `auto_accepted`, karta tugmalari `[📷 Bajarildi]` ga almashadi.
-- **Rad etish** (`vz:ref:<task>`): faqat `logic.can_refuse(...)` True bo'lsa (aks holda: "Rad etish vaqti o'tgan (1 soat).",
+- **Qabul jarayoni va avtomatik qabul** (foydalanuvchi, 2026-11-30; `logic.accept_stage`, `jobs._phase_nudge`):
+  qabul ham, rad ham bosilmasa — `refuse_window_min` (standart 180) ichida har soatda YANGI xabar
+  "🔔 #12 — vazifani hali qabul qilmadingiz … Avtomatik qabul: 15:10" `[Qabul] [Rad]` bilan (eski xabar tugmalari
+  olinadi, `card_message_id` yangisiga o'tadi); oyna tugaganda "⚠️ #12 — 10 daqiqadan keyin avtomatik qabul
+  qilinadi … Rad etmoqchi bo'lsangiz — hozir bosing."; yana 10 daqiqada (`ACCEPT_GRACE_MIN`) `tick` `accepted_at`
+  qo'yadi, event `auto_accepted`, karta tugmalari `[📷 Bajarildi]` ga, xodimga "✅ #12 avtomatik qabul qilindi.".
+  180 daqiqada: 0:00 vazifa, 1:00 va 2:00 eslatma, 3:00 ogohlantirish, 3:10 qabul. Yuborilgan bosqich —
+  `vazifa_assignees.nudges` (ikki marta yuborilmaydi; kechikkan tick faqat oxirgi bosqichni yuboradi).
+  Rad etish avtomatik qabulgacha (oyna + 10 daqiqa) mumkin. `refuse_window_min = 0` — rad yo'q, darhol qabul.
+- **Rad etish** (`vz:ref:<task>`): faqat `logic.can_refuse(...)` True bo'lsa (aks holda: "Rad etish vaqti o'tgan (3 soat 10 daqiqa).",
   show_alert). → "Sababini yozing:" (FSM `Reason.refuse`, 3–500 belgi) → ijrochi qatori: `refused_at`, `refuse_reason`,
   `removed_at=now`; event `refused`. Vazifada boshqa faol ijrochi qolmasa → holat `refused`.
   `assigned_by` ga xabar:
@@ -439,11 +446,11 @@ juftligi uchun keyingi delta ham yozilmaydi (admin "bu vazifa uchun jarima yo'q"
 ## 8. Fon ishlari (`jobs.py`)
 
 ### 8.1 Jadval
-`vz-tick` — har 5 daqiqa (`max_instances=1, coalesce=True`); `vz-stats-HHMM` — `stats_times` bo'yicha cron
+`vz-tick` — har daqiqa ("10 daqiqadan keyin" aniq bo'lsin) (`max_instances=1, coalesce=True`); `vz-stats-HHMM` — `stats_times` bo'yicha cron
 (`misfire_grace_time=3600`). Sozlama o'zgarsa `reschedule_stats`.
 
 ### 8.2 `tick` fazalari (har biri alohida try/except + `logger.exception`)
-1. **Avtomatik qabul** (§6.5).
+1. **Avtomatik qabul** va **qabul eslatmalari** (§6.5).
 2. **Ogohlantirish**: `warn_before_min > 0`, holat `sent/accepted`, `warned_at IS NULL`,
    `now >= deadline − warn_before_min` → ijrochilarga "⏰ #12 muddatiga 1 soat qoldi (18:00)." → `warned_at=now`.
 3. **Muddat o'tdi**: `last_overdue_notice_at IS NULL` va `now > deadline` → ijrochilarga §7.6 matni, creator'ga
@@ -503,7 +510,7 @@ muhimi: bitta hodisa ikki marta yuborilmasin; xabar yo'qolishi ikki marta yubori
 
 | Maydon | Standart | Tekshiruv |
 |---|---|---|
-| `refuse_window_min` | 60 (kodeks: 1 soat) | 0–1440 |
+| `refuse_window_min` | 180 (3 soat, 2026-11-30; + 10 daqiqa ogohlantirish) | 0–1440 |
 | `deadline_presets` | `+2h, +4h, today 18:00, tomorrow 12:00, tomorrow 18:00` | 1–8 ta, har biri `logic.preset_label` dan o'tadi |
 | `warn_before_min` | 60 | 0–1440 (0 = yo'q) |
 | `overdue_repeat_hours` | 3 | 0–72 (0 = takror yo'q) |

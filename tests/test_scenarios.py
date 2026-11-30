@@ -284,10 +284,14 @@ async def main():
 
     # ---- B. Rad etish oynasi tugagan -----------------------------------------------------------
     tb = await create(101, "Oyna tugadi", "kroy", "vz:emp:6")
-    travel(minutes=61)
+    travel(minutes=189)  # ogohlantirishdan keyin ham (10 daqiqa ichida) rad etsa bo'ladi
     fs.clear()
     await cb(105, f"vz:ref:{tb}")
-    assert answers()[-1] == ("Rad etish vaqti o'tgan (1 soat).", True) and await status(tb) == "sent"
+    assert fs.texts(105)[-1].startswith(f"#{tb} — sababini yozing")
+    await msg(105, text="/bekor")
+    travel(minutes=1)  # 3 soat 10 daqiqa — tick hali ishlamagan bo'lsa ham rad etib bo'lmaydi
+    await cb(105, f"vz:ref:{tb}")
+    assert answers()[-1] == ("Rad etish vaqti o'tgan (3 soat 10 daqiqa).", True) and await status(tb) == "sent"
     await cb(105, f"vz:acc:{tb}")
     await cb(105, f"vz:acc:{tb}")
     assert answers()[-1] == ("Siz allaqachon qabul qilgansiz.", False) and await status(tb) == "accepted"
@@ -539,7 +543,7 @@ async def main():
     travel(hours=5)
     await tick()
     assert has(105, f"🔴 #{tm} muddati o'tdi") == 1 and not has(105, f"🔴 #{tm} hali yopilmagan")
-    await sql("UPDATE vazifa_settings SET refuse_window_min = 60, warn_before_min = 60, overdue_repeat_hours = 3")
+    await sql("UPDATE vazifa_settings SET refuse_window_min = 180, warn_before_min = 60, overdue_repeat_hours = 3")
 
     # ---- N. Ro'yxatdan o'tish chekkalari ------------------------------------------------------------
     await msg(998, contact=Contact(phone_number="+998 99 999 99 99", first_name="X", user_id=998))
