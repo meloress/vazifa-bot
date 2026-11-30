@@ -151,7 +151,8 @@ dp = Dispatcher(storage=MemoryStorage())
 dp.include_router(handlers.router)
 jobs.BOT_USERNAME = "testbot"
 UID = iter(range(1, 10 ** 6))
-NOW = [datetime.now(timezone.utc)]
+# oy o'rtasidan boshlanadi: test vaqtni ~3 kun suradi, oy almashib ball ikkiga bo'linmasin (oy almashishi — 7-bo'limda)
+NOW = [datetime.now(timezone.utc).replace(day=10, hour=6, minute=0, second=0, microsecond=0)]
 service.utcnow = lambda: NOW[0]
 
 

@@ -171,6 +171,54 @@ async def main():
     assert fs.texts(101)[-1] == "Vazifa yaratilmadi: ruxsat yo'q yoki xodim faol emas." and await ntasks() == 0
     await sql("UPDATE employees SET is_active = true WHERE id = 5")
 
+    # "⬅️ Orqaga" — har qadamda bir qadam orqaga, oxirida to'g'ri tanlov bilan yaratiladi
+    await msg(101, photo=True)
+    await cb(101, "vz:new:yes")
+    assert fs.buttons(101) == ["vz:bk"]  # nom so'ralganda
+    await cb(101, "vz:bk")
+    assert fs.texts(101)[-1] == "Bundan vazifa yaratamizmi?"
+    await cb(101, "vz:new:yes")
+    await msg(101, text="Orqaga sinovi")
+    assert "vz:bk" in fs.buttons(101) and fs.texts(101)[-1] == "Qaysi bo'lim?"
+    await cb(101, "vz:bk")  # bo'limdan -> "yaratamizmi?"
+    assert fs.texts(101)[-1] == "Bundan vazifa yaratamizmi?"
+    await cb(101, "vz:new:yes")
+    assert fs.texts(101)[-1] == "Vazifani qisqa yozing — nima qilish kerak?"  # matnsiz — nom qayta so'raladi
+    await msg(101, text="Orqaga sinovi")
+    await cb(101, "vz:dep:2")
+    await cb(101, "vz:deps")  # ijrochidan -> bo'lim
+    await cb(101, "vz:dep:1")
+    await cb(101, "vz:emp:5")
+    assert fs.texts(101)[-1] == "Muddat?" and "vz:bk" in fs.buttons(101)
+    await cb(101, "vz:bk")  # muddatdan -> ijrochi
+    assert fs.texts(101)[-1].startswith("Kimga? (Kroychi)")
+    await cb(101, "vz:emp:6")
+    await cb(101, "vz:dl:m")
+    assert fs.buttons(101) == ["vz:bk", "vz:x"]
+    await cb(101, "vz:bk")  # qo'lda yozishdan -> muddat tugmalari
+    assert fs.texts(101)[-1] == "Muddat?"
+    await cb(101, "vz:dl:0")
+    assert "Ijrochi: Vali Sardorov" in fs.texts(101)[-1] and "vz:bk" in fs.buttons(101)
+    await cb(101, "vz:bk")  # tasdiqdan -> muddat
+    assert fs.texts(101)[-1] == "Muddat?"
+    await cb(101, "vz:dl:1")  # 4 soat
+    await cb(101, "vz:ok")
+    await tf.settle()
+    tbk = await one(VazifaTask, await last_id())
+    assert tbk.title == "Orqaga sinovi" and tbk.department_id == 1
+    assert abs((tbk.deadline - tf.NOW[0]).total_seconds() - 4 * 3600) < 2
+    assert [r[0] for r in await q(select(db.VazifaAssignee.employee_id).where(db.VazifaAssignee.task_id == tbk.id))] == [6]
+    fs.clear()
+    await cb(101, "vz:bk")  # oqim tugagan — eski tugma
+    assert answers()[-1] == (handlers.STALE, False)
+    await cb(101, f"vz:chd:{tbk.id}")  # muddatni o'zgartirish — birinchi qadam, orqaga yo'q
+    assert "vz:bk" not in fs.buttons(101) and "vz:x" in fs.buttons(101)
+    await cb(101, "vz:x")
+    await cb(101, f"vz:re:{tbk.id}")  # boshqaga berish — bo'lim birinchi qadam
+    assert "vz:bk" not in fs.buttons(101)
+    await cb(101, "vz:x")
+    await cb(105, f"vz:acc:{tbk.id}")
+
     # video / hujjat / ovoz — asl xabar aynan nusxalanadi, media turi saqlanadi
     for field, obj, kind in (("video", Video(file_id="v1", file_unique_id="vu1", width=1, height=1, duration=1), "video"),
                              ("document", Document(file_id="d1", file_unique_id="du1"), "document"),

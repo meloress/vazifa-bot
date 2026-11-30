@@ -78,7 +78,7 @@ class Delegate(StatesGroup):
 
 # Callback data prefikslari (64 bayt chegarasi — faqat id va qisqa kalitlar):
 #   vz:new:yes|no   vz:dep:<id|0>   vz:deps   vz:emp:<id>   vz:brg:<id>   vz:pg:<sahifa>   vz:noop
-#   vz:dl:<preset_index|m>   vz:ok   vz:x                                  (yaratish / boshqaga / muddat)
+#   vz:dl:<preset_index|m>   vz:ok   vz:x   vz:bk (bir qadam orqaga)                                 (yaratish / boshqaga / muddat)
 #   vz:acc:<task>  vz:ref:<task>  vz:done:<task>                          (ijrochi)
 #   vz:dlg:<task>  vz:dw:<xodim>  vz:dok  vz:self:<task>                  (brigadir)
 #   vz:ap:<task>   vz:back:<task> vz:cn:<task>  vz:re:<task>  vz:chd:<task>  (topshirgan odam / admin)
@@ -95,6 +95,13 @@ def _kb(rows) -> InlineKeyboardMarkup:
 
 def _pairs(buttons: list[InlineKeyboardButton]) -> list[list[InlineKeyboardButton]]:
     return [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+
+
+BACK = "⬅️ Orqaga"
+
+
+def _ask_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[_b("✅ Ha", "vz:new:yes"), _b("✖️ Yo'q", "vz:new:no")]])
 
 
 def _tid(callback: CallbackQuery) -> int:
@@ -347,7 +354,7 @@ async def on_new(callback: CallbackQuery, state: FSMContext) -> None:
     title = logic.title_from(data.get("text"))
     if len(title) < 3:
         await state.set_state(NewTask.title)
-        await _edit(callback, "Vazifani qisqa yozing — nima qilish kerak?")
+        await _edit(callback, "Vazifani qisqa yozing — nima qilish kerak?", _kb([[_b(BACK, "vz:bk")]]))
         return
     await state.update_data(title=title)
     await _ask_department(callback, state)
@@ -368,8 +375,9 @@ async def _ask_department(target, state: FSMContext) -> None:
     async with async_session() as session:
         deps = await service.departments(session)
     rows = _pairs([_b(d.name, f"vz:dep:{d.id}") for d in deps])
-    rows += [[_b("🏢 Bo'limsiz (ofis)", "vz:dep:0")], [_b("✖️ Bekor", "vz:x")]]
     data = await state.get_data()
+    rows += [[_b("🏢 Bo'limsiz (ofis)", "vz:dep:0")],
+             ([_b(BACK, "vz:bk")] if data.get("mode") == "new" else []) + [_b("✖️ Bekor", "vz:x")]]
     text = f"#{data['task_id']} — kimga beramiz? Qaysi bo'lim?" if data.get("mode") == "re" else "Qaysi bo'lim?"
     if isinstance(target, CallbackQuery):
         await _edit(target, text, _kb(rows))
@@ -382,6 +390,28 @@ async def on_flow_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await callback.answer()
     await _edit(callback, "Bekor qilindi.")
+
+
+@private.callback_query(F.data == "vz:bk")
+async def on_back(callback: CallbackQuery, state: FSMContext) -> None:
+    """Bir qadam orqaga (xato tanlov tuzatilsin): nom/bo'lim -> "yaratamizmi?", muddat -> ijrochi,
+    qo'lda muddat / tasdiq -> muddat tugmalari. Tanlangan narsalar holatda qoladi."""
+    st = await state.get_state()
+    mode = (await state.get_data()).get("mode")
+    if st in (NewTask.title.state, NewTask.department.state) and mode == "new":
+        await state.set_state(NewTask.ask)
+        await callback.answer()
+        await _edit(callback, "Bundan vazifa yaratamizmi?", _ask_kb())
+    elif st == NewTask.deadline.state and mode == "new":
+        await state.set_state(NewTask.assignee)
+        await callback.answer()
+        await _show_assignees(callback, state)
+    elif st in (NewTask.deadline_manual.state, NewTask.confirm.state):
+        await callback.answer()
+        await _ask_deadline(callback, state)
+    else:
+        await callback.answer(STALE)
+        await _drop_markup(callback)
 
 
 @private.callback_query(F.data == "vz:noop")
@@ -473,8 +503,9 @@ async def _ask_deadline(target, state: FSMContext) -> None:
         presets = list((await service.get_settings(session)).deadline_presets)
     buttons = [_b(logic.preset_label(p), f"vz:dl:{i}") for i, p in enumerate(presets)
                if logic.preset_deadline(p, now) is not None]
-    rows = _pairs(buttons) + [[_b("✍️ O'zim yozaman", "vz:dl:m")], [_b("✖️ Bekor", "vz:x")]]
     data = await state.get_data()
+    rows = _pairs(buttons) + [[_b("✍️ O'zim yozaman", "vz:dl:m")],
+                              ([_b(BACK, "vz:bk")] if data.get("mode") == "new" else []) + [_b("✖️ Bekor", "vz:x")]]
     text = "Muddat?"
     if data.get("mode") == "chd":
         text = f"#{data['task_id']} uchun yangi muddat? (hozir: {data['old_deadline']})"
@@ -494,7 +525,8 @@ async def on_deadline(callback: CallbackQuery, state: FSMContext) -> None:
     if key == "m":
         await state.set_state(NewTask.deadline_manual)
         await callback.answer()
-        await _edit(callback, "Muddatni yozing: 18:00 yoki 29.11 18:00 yoki 29.11.2026 18:00")
+        await _edit(callback, "Muddatni yozing: 18:00 yoki 29.11 18:00 yoki 29.11.2026 18:00",
+                    _kb([[_b(BACK, "vz:bk"), _b("✖️ Bekor", "vz:x")]]))
         return
     now = service.utcnow()
     async with async_session() as session:
@@ -541,7 +573,7 @@ async def _show_confirm(target, state: FSMContext) -> None:
     if emp.id not in members or not emp.telegram_id:
         first = escape(emp.full_name.split()[0])
         lines.append(f"\n⚠️ {first} botni hali ochmagan — vazifa u ochganda yetib boradi, muddat esa hozirdan sanaladi.")
-    kb = _kb([[_b("✅ Yuborish", "vz:ok"), _b("✖️ Bekor", "vz:x")]])
+    kb = _kb([[_b("✅ Yuborish", "vz:ok")], [_b(BACK, "vz:bk"), _b("✖️ Bekor", "vz:x")]])
     if isinstance(target, CallbackQuery):
         await _edit(target, "\n".join(lines), kb)
     else:
@@ -1108,8 +1140,7 @@ async def other(message: Message, state: FSMContext) -> None:
     await state.set_state(NewTask.ask)
     await state.update_data(mode="new", chat_id=message.chat.id, message_ids=[m.message_id for m in msgs],
                             media=media, text=text)
-    await message.answer("Bundan vazifa yaratamizmi?", reply_markup=_kb([[_b("✅ Ha", "vz:new:yes"),
-                                                                          _b("✖️ Yo'q", "vz:new:no")]]))
+    await message.answer("Bundan vazifa yaratamizmi?", reply_markup=_ask_kb())
 
 
 router.include_routers(groups, private)

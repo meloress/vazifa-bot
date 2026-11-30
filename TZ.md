@@ -248,6 +248,10 @@ Muddat: 29.11 18:00 (5 soat qoldi)
 ```
 Bu "boshqaruv kartasi" — creator keyingi amallarni shu yerdan qiladi (holatga qarab tugmalar o'zgaradi).
 
+Har qadamda "⬅️ Orqaga" (foydalanuvchi talabi, 2026-11-30 — xato tanlov tuzatilsin; tanlanganlar saqlanadi):
+nom / bo'lim → "Bundan vazifa yaratamizmi?"; ijrochi → bo'lim ("⬅️ Bo'limga qaytish"); muddat → ijrochi;
+"O'zim yozaman" va tasdiq → muddat tugmalari. "Boshqaga berish" va "Muddat" oqimlarining birinchi qadamida
+orqaga yo'q (faqat "Bekor").
 Istalgan qadamda "✖️ Bekor" → FSM tozalanadi, "Bekor qilindi". Bot qayta ishga tushsa yarim qolgan qadamlar
 yo'qoladi (MemoryStorage) — bu qabul qilingan cheklov.
 
