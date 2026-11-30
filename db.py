@@ -140,6 +140,10 @@ class VazifaTask(Base):
     warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_overdue_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_review_reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Yaratishda tanlanadi (2026-11-30): muddat o'tsa — bir marta shu ball (kpi_logs) va summa (so'm).
+    # NULL — eski vazifa: soatlik formula (logic.penalty_score).
+    penalty_ball: Mapped[float | None] = mapped_column(Numeric(3, 1, asdecimal=False))
+    penalty_sum: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class VazifaAssignee(Base):
@@ -217,6 +221,7 @@ class VazifaPenalty(Base):
     kpi_log_id: Mapped[int | None] = mapped_column(Integer)  # bekor qilinsa NULL
     score: Mapped[float] = mapped_column(Numeric(8, 2, asdecimal=False), default=0)
     hours: Mapped[int] = mapped_column(Integer, default=0)  # jami kechikish soati (shu ijrochi)
+    amount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # jarima summasi, so'm
     cancelled_by: Mapped[int | None] = mapped_column(ForeignKey("employees.id"))
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -270,6 +275,9 @@ OWN_TABLES = [m.__table__ for m in (VazifaTask, VazifaAssignee, VazifaEvent, Vaz
 # (idempotent: "ADD COLUMN IF NOT EXISTS ..."), Checklist botdagi kabi.
 _ADDED_COLUMNS: list[str] = [
     "ALTER TABLE vazifa_assignees ADD COLUMN IF NOT EXISTS nudges integer NOT NULL DEFAULT 0",
+    "ALTER TABLE vazifa_tasks ADD COLUMN IF NOT EXISTS penalty_ball numeric(3, 1)",
+    "ALTER TABLE vazifa_tasks ADD COLUMN IF NOT EXISTS penalty_sum integer NOT NULL DEFAULT 0",
+    "ALTER TABLE vazifa_penalties ADD COLUMN IF NOT EXISTS amount integer NOT NULL DEFAULT 0",
 ]
 
 

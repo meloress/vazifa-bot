@@ -197,6 +197,31 @@ def kpi_reason(task_id: int, title: str, hours: int) -> str:
     return f"{REASON_PREFIX} #{task_id} «{title}» — muddatdan {hours} soat kech"
 
 
+# Yaratishda tanlanadigan jarima (foydalanuvchi, 2026-11-30): muddat o'tsa — BIR MARTA, soatlik formula o'rniga.
+PENALTY_BALLS = [0, 0.5, 1, 1.5, 2, 2.5, 3]
+PENALTY_SUMS = [0, 50000, 75000, 100000, 200000]
+
+
+def fixed_penalty(ball: float, amount: int, hours: int) -> tuple[float, int]:
+    """(jami ball (manfiy yoki 0), summa) — kechikkan bo'lsa (hours > 0) tanlangan, aks holda 0."""
+    return (-float(ball) if ball else 0.0, int(amount)) if hours > 0 else (0.0, 0)
+
+
+def fmt_sum(amount: int) -> str:
+    """50000 -> "50 000 so'm"."""
+    return f"{int(amount):,}".replace(",", " ") + " so'm"
+
+
+def penalty_text(score: float, amount: int) -> str:
+    """Yozilgan jarima: "-1 ball · 50 000 so'm"; ikkalasi 0 — ""."""
+    return " · ".join(([f"{fmt_ball(score)} ball"] if score else []) + ([fmt_sum(amount)] if amount else []))
+
+
+def penalty_label(ball: float | None, amount: int) -> str:
+    """Tanlangan jarima: "-1 ball · 50 000 so'm" / "yo'q"."""
+    return penalty_text(-ball if ball else 0, amount) or "yo'q"
+
+
 def payment_date(month_start: date, total_minus: float, balls_per_day_shift: int) -> date:
     """Trello bot: penalty_service.update_payment_date_if_needed bilan bir xil —
     har `balls_per_day_shift` minus ball uchun oylik kuni 1 kun suriladi."""
@@ -390,7 +415,7 @@ def _counts(open_n: int, overdue_n: int, review_n: int) -> str:
 
 
 def dept_stats_text(dept_name: str, at: datetime, open_n: int, overdue_n: int, review_n: int, closed_today: int,
-                    penalty: float | None, people: list[tuple[str, int, int]]) -> str:
+                    penalty: float | None, people: list[tuple[str, int, int]], amount: int = 0) -> str:
     """Bo'lim guruhiga. penalty=None — silent_penalty bo'lim (ball ko'rsatilmaydi, §7.6).
     people — (ism, ochiq vazifa soni, ulardan muddati o'tgani), xom matn."""
     lines = [f"📊 <b>Vazifalar — {escape(dept_name)}</b> · {fmt_dt(at)}"]
@@ -401,6 +426,7 @@ def dept_stats_text(dept_name: str, at: datetime, open_n: int, overdue_n: int, r
     tail = f"Bugun yopildi: {closed_today}"
     if penalty is not None:
         tail += f" · {MONTHS[at.astimezone(timezone.utc).month].lower()} jarimasi: {fmt_ball(penalty)} ball"
+        tail += f" · {fmt_sum(amount)}" if amount else ""
     lines.append(tail)
     if people:
         lines += ["", "Kimda nechta:"]
@@ -408,20 +434,22 @@ def dept_stats_text(dept_name: str, at: datetime, open_n: int, overdue_n: int, r
     return "\n".join(lines)
 
 
-def general_stats_text(at: datetime, depts: list[tuple[str, int, int, int, int, float]],
+def general_stats_text(at: datetime, depts: list[tuple[str, int, int, int, int, float, int]],
                        top: list[tuple[int, str, str, str]]) -> str:
     """Umumiy guruhga va admin/rahbar/kuzatuvchiga. depts — (nom, ochiq, 🔴, 📷, bugun yopildi,
-    oy jarimasi); top — eng ko'p kechikkan (id, nom, ijrochilar, "7 soat kechikdi")."""
+    oy jarimasi, oy jarima summasi); top — eng ko'p kechikkan (id, nom, ijrochilar, "7 soat kechikdi")."""
     o, od, rv, cl = (sum(d[i] for d in depts) for i in (1, 2, 3, 4))
     pen = round_ball(sum(d[5] for d in depts))
+    amount = sum(d[6] for d in depts)
     month = MONTHS[at.astimezone(timezone.utc).month].lower()
     lines = [f"📊 <b>Vazifalar — hamma bo'limlar</b> · {fmt_dt(at)}",
              (f"Ochiq: {_counts(o, od, rv)}" if o else "Ochiq vazifa yo'q.") + f" · bugun yopildi: {cl}",
-             f"{month.capitalize()} jarimasi: {fmt_ball(pen)} ball"]
+             f"{month.capitalize()} jarimasi: {fmt_ball(pen)} ball" + (f" · {fmt_sum(amount)}" if amount else "")]
     if depts:  # TZ §8.5: hamma bo'limlar bo'yicha bir qatordan (bo'shi ham — "0")
         lines.append("")
         lines += [f"• {escape(n)} — {_counts(a, b, c)}" + (f" · yopildi {d}" if d else "")
-                  + (f" · {fmt_ball(p)}" if p else "") for n, a, b, c, d, p in depts]
+                  + (f" · {fmt_ball(p)}" if p else "") + (f" · {fmt_sum(m)}" if m else "")
+                  for n, a, b, c, d, p, m in depts]
     if top:
         lines += ["", "🔴 <b>Eng ko'p kechikkan:</b>"]
         lines += [f"{i}. #{tid} {escape(t)} — {escape(who)} · {late}" for i, (tid, t, who, late) in enumerate(top, 1)]

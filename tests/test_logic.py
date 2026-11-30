@@ -174,11 +174,25 @@ assert "Bugun yopildi: 3 · noyabr jarimasi: -1,25 ball" in txt
 assert "• Ali Valiyev — 3 (🔴 1)" in txt and "• Sardor — 2" in txt and "Sardor — 2 (" not in txt
 silent = dept_stats_text("Raspil", at, 0, 0, 0, 0, None, [])
 assert "Ochiq vazifa yo'q." in silent and "jarima" not in silent and "ball" not in silent
-gen = general_stats_text(at, [("Kroychi", 7, 2, 1, 3, -1.25), ("Korpus", 0, 0, 0, 0, 0.0)],
+gen = general_stats_text(at, [("Kroychi", 7, 2, 1, 3, -1.25, 50000), ("Korpus", 0, 0, 0, 0, 0.0, 0)],
                          [(12, "Eshik", "Ali", "7 soat kechikdi")])
 assert "Ochiq: 7 (🔴 2 · 📷 1) · bugun yopildi: 3" in gen and "Noyabr jarimasi: -1,25 ball" in gen
 assert "• Korpus — 0" in gen and "1. #12 Eshik — Ali · 7 soat kechikdi" in gen  # bo'sh bo'lim ham (TZ §8.5)
 assert "Ochiq vazifa yo'q." in general_stats_text(at, [], [])
+assert "Noyabr jarimasi: -1,25 ball · 50 000 so'm" in gen and "• Kroychi — 7 (🔴 2 · 📷 1) · yopildi 3 · -1,25 · 50 000 so'm" in gen, gen
+assert "· 75 000 so'm" in dept_stats_text("Kroychi", at, 0, 0, 0, 0, -1, [], 75000)
+assert "so'm" not in dept_stats_text("Raspil", at, 0, 0, 0, 0, None, [], 0)
+
+# --- Tanlangan jarima (2026-11-30): muddat o'tsa — bir marta --------------------------------
+from logic import PENALTY_BALLS, PENALTY_SUMS, fixed_penalty, fmt_sum, penalty_label, penalty_text  # noqa: E402
+assert PENALTY_BALLS == [0, 0.5, 1, 1.5, 2, 2.5, 3] and PENALTY_SUMS == [0, 50000, 75000, 100000, 200000]
+assert fixed_penalty(1.5, 50000, 0) == (0.0, 0)            # o'z vaqtida — hech narsa
+assert fixed_penalty(1.5, 50000, 1) == (-1.5, 50000) == fixed_penalty(1.5, 50000, 300)  # soatga bog'liq emas
+assert fixed_penalty(0, 75000, 5) == (0.0, 75000)
+assert fmt_sum(200000) == "200 000 so'm" and fmt_sum(0) == "0 so'm"
+assert penalty_label(1, 50000) == "-1 ball · 50 000 so'm" and penalty_label(0, 0) == "yo'q"
+assert penalty_label(2.5, 0) == "-2,5 ball" and penalty_label(0, 100000) == "100 000 so'm"
+assert penalty_text(-0.5, 0) == "-0,5 ball" and penalty_text(0, 0) == ""
 
 # --- Sozlamalar (TZ §9) ----------------------------------------------------------------
 CUR = {"refuse_window_min": 60, "deadline_presets": ["+2h"], "warn_before_min": 60, "overdue_repeat_hours": 3,

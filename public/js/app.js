@@ -304,6 +304,10 @@ function taskStatusText(t) {
 }
 
 /* Ball: silent bo'limda (ball === null) ko'rsatilmaydi (TZ §7.6). */
+function fmtSum(n) {
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " so'm";
+}
+
 function ballBadge(ball) {
   if (ball === null || ball === undefined || !ball) return "";
   return `<span class="badge warn">${scoreSigned(ball)}</span>`;
@@ -471,6 +475,7 @@ async function screenTaskDetail(taskId) {
       <div class="kv-row"><span class="k">Muddat</span><span class="v">${esc(t.deadline_text)}${t.left_text ? `<br><span class="hint" style="${t.overdue ? "color:var(--critical)" : ""}">${esc(t.left_text)}</span>` : ""}</span></div>
       <div class="kv-row"><span class="k">Yaratildi</span><span class="v">${esc(t.created_text)}</span></div>
       ${t.closed_text ? `<div class="kv-row"><span class="k">Yopildi</span><span class="v">${esc(t.closed_text)}</span></div>` : ""}
+      ${t.penalty_choice ? `<div class="kv-row"><span class="k">Kechiksa jarima</span><span class="v">${esc(t.penalty_choice)}</span></div>` : ""}
     </div>
     ${desc ? `<div class="panel"><span style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px">${esc(desc)}</span></div>` : ""}
     ${groups.map(([p, items]) => `
@@ -480,12 +485,12 @@ async function screenTaskDetail(taskId) {
     <p class="section-lbl">Ijrochilar</p>
     ${t.assignees.map(assigneeHtml).join("") || `<p class="empty-state">—</p>`}
     ${t.penalties.length ? `
-      <p class="section-lbl">Jarima ball</p>
+      <p class="section-lbl">Jarima</p>
       <div class="panel">
         ${t.penalties.map((p) => `
           <div class="kpi-list-item ${p.cancelled ? "zero" : scoreClass(p.score)}">
             <span class="why">${esc(p.employee)} · ${esc(p.month)} · ${p.hours} soat${p.cancelled ? ` · bekor qilingan${p.cancelled_by ? ` (${esc(p.cancelled_by)})` : ""}` : ""}</span>
-            <span class="amt" style="${p.cancelled ? "text-decoration:line-through" : ""}">${scoreSigned(p.score)}</span>
+            <span class="amt" style="${p.cancelled ? "text-decoration:line-through" : ""}">${scoreSigned(p.score)}${p.amount ? `<br>${fmtSum(p.amount)}` : ""}</span>
           </div>
           ${p.can_cancel ? `<div class="member-actions"><button data-cancel="${p.id}">Jarimani bekor qilish</button></div>` : ""}
         `).join("")}
@@ -538,6 +543,7 @@ async function screenStats(month) {
   const data = await api(`/stats${month ? `?month=${month}` : ""}`);
   const total = data.people.reduce((s, p) => s + p.ball, 0);
   const late = data.people.reduce((s, p) => s + p.late, 0);
+  const amount = data.people.reduce((s, p) => s + (p.amount || 0), 0);
   setScreen(`
     <p class="page-title">Statistika</p>
     <div class="segmented">
@@ -549,19 +555,20 @@ async function screenStats(month) {
       <div class="hero-tile ${heroTone(total)}"><span class="num">${scoreSigned(total)}</span><span class="lbl">Jami vazifa jarimasi</span></div>
       <div class="hero-tile ${late ? "warn" : ""}"><span class="num">${late}</span><span class="lbl">Kechikib yopilgan</span></div>
     </div>
+    ${amount ? `<div class="hero-row"><div class="hero-tile warn"><span class="num">${fmtSum(amount)}</span><span class="lbl">Jarima summasi</span></div></div>` : ""}
     <p class="hint">Shu oyda yaratilgan vazifalar (rad etganlari hisobga kirmaydi). Eng ko'p jarima tepada.</p>
     <p class="section-lbl">Xodimlar</p>
     ${data.people.length ? data.people.map((p, i) => `
       <div class="stat-row">
         <span class="rank">${i + 1}</span>
-        <span><div class="nm">${esc(p.name)}</div><div class="completed">${esc(countsLine(p))}${p.department ? ` · ${esc(p.department)}` : ""}</div></span>
+        <span><div class="nm">${esc(p.name)}</div><div class="completed">${esc(countsLine(p))}${p.department ? ` · ${esc(p.department)}` : ""}${p.amount ? ` · ${fmtSum(p.amount)}` : ""}</div></span>
         <span class="score ${scoreClass(p.ball)}">${scoreSigned(p.ball)}</span>
       </div>`).join("") : `<p class="empty-state">Bu oyda vazifa yo'q</p>`}
     ${data.departments.length ? `<p class="section-lbl">Bo'limlar</p>
       ${data.departments.map((d, i) => `
         <div class="stat-row">
           <span class="rank">${i + 1}</span>
-          <span><div class="nm">${esc(d.name)}</div><div class="completed">${esc(countsLine(d))}</div></span>
+          <span><div class="nm">${esc(d.name)}</div><div class="completed">${esc(countsLine(d))}${d.amount ? ` · ${fmtSum(d.amount)}` : ""}</div></span>
           <span class="score ${scoreClass(d.ball)}">${scoreSigned(d.ball)}</span>
         </div>`).join("")}` : ""}
   `);

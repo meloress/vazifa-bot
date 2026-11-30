@@ -318,12 +318,13 @@ def add_media(session, task_id: int, purpose: str, items: list[dict], chat_id: i
 
 async def create_task(session, creator: Employee, department_id: int | None, title: str, description: str | None,
                       deadline: datetime, source_chat_id: int, message_ids: list[int], media: list[dict],
-                      assignee_id: int, kind: str) -> tuple[VazifaTask, VazifaAssignee]:
+                      assignee_id: int, kind: str, penalty_ball: float | None = None,
+                      penalty_sum: int = 0) -> tuple[VazifaTask, VazifaAssignee]:
     """Bitta tranzaksiyada: vazifa (sent) + ijrochi + media + "created" event (TZ §6.2)."""
     now = utcnow()
     task = VazifaTask(creator_id=creator.id, department_id=department_id, title=title, description=description,
                       deadline=deadline, status=SENT, created_at=now, source_chat_id=source_chat_id,
-                      source_message_ids=list(message_ids))
+                      source_message_ids=list(message_ids), penalty_ball=penalty_ball, penalty_sum=penalty_sum)
     session.add(task)
     await session.flush()
     row = VazifaAssignee(task_id=task.id, employee_id=assignee_id, kind=kind, assigned_by=creator.id, assigned_at=now)
@@ -523,17 +524,23 @@ async def sync_penalties(session, task: VazifaTask, now: datetime | None = None)
     if not any(hours_of.values()) and not await session.scalar(
             select(VazifaPenalty.id).where(VazifaPenalty.task_id == task.id).limit(1)):
         return []
-    rules = await penalty_rules(session, task.department_id)
-    multiplier, _ = await app_numbers(session)
+    fixed = task.penalty_ball is not None  # yaratishda tanlangan (2026-11-30); NULL — eski soatlik formula
+    if not fixed:
+        rules = await penalty_rules(session, task.department_id)
+        multiplier, _ = await app_numbers(session)
     month = logic.kpi_month(now)
     changed = []
     for emp_id, hours in hours_of.items():
-        try:
-            total = logic.penalty_score(rules, hours, multiplier)
-        except logic.RuleNotConfigured:
-            logger.error("vazifa #%s: penalty_rules'da %s soat uchun qator yo'q — ball yozilmadi", task.id, hours)
-            RULE_ALERTS.add(hours)
-            continue
+        amount = 0
+        if fixed:
+            total, amount = logic.fixed_penalty(task.penalty_ball, task.penalty_sum, hours)
+        else:
+            try:
+                total = logic.penalty_score(rules, hours, multiplier)
+            except logic.RuleNotConfigured:
+                logger.error("vazifa #%s: penalty_rules'da %s soat uchun qator yo'q — ball yozilmadi", task.id, hours)
+                RULE_ALERTS.add(hours)
+                continue
         rows = list(await session.scalars(select(VazifaPenalty).where(
             VazifaPenalty.task_id == task.id, VazifaPenalty.employee_id == emp_id)))
         if any(r.cancelled_at is not None for r in rows):
@@ -547,15 +554,20 @@ async def sync_penalties(session, task: VazifaTask, now: datetime | None = None)
             # Muddat uzaytirildi, lekin kamayish joriy oy qatoridan katta — o'tgan oylar o'zgarmaydi (TZ §7.3 p.5)
             logger.warning("vazifa #%s xodim %s: ball %s ga kamayishi kerak edi, joriy oyda faqat %s bor",
                            task.id, emp_id, delta, current)
-        if new is None:
+        cur_amount = cur.amount if cur else 0
+        new_amount = max(0, cur_amount + amount - sum(r.amount for r in rows))  # ball kabi: joriy oy qatori
+        # tanlangan jarimada 0 ball bo'lsa ham kechikish qayd qilinadi (statistika: "kechikib yopildi")
+        hours_moved = fixed and (cur.hours if cur else 0) != hours and (cur is not None or hours > 0)
+        if new is None and new_amount == cur_amount and not hours_moved:
             continue
-        reason = logic.kpi_reason(task.id, task.title, hours)
         if cur is None:
             cur = VazifaPenalty(task_id=task.id, employee_id=emp_id, month=month, score=0.0, hours=hours)
             session.add(cur)
-        cur.score, cur.hours = new, hours
-        await _write_kpi(session, cur, emp_id, reason, now)
-        changed.append(emp_id)
+        cur.hours, cur.amount = hours, new_amount
+        if new is not None:
+            cur.score = new
+            await _write_kpi(session, cur, emp_id, logic.kpi_reason(task.id, task.title, hours), now)
+            changed.append(emp_id)
     await session.flush()
     for emp_id in changed:
         await recompute_payment_date(session, emp_id, now)
@@ -610,6 +622,24 @@ async def penalty_sums(session, task_ids) -> dict[tuple[int, int], float]:
         .where(VazifaPenalty.task_id.in_(task_ids), VazifaPenalty.cancelled_at.is_(None))
         .group_by(VazifaPenalty.task_id, VazifaPenalty.employee_id))
     return {(t, e): logic.round_ball(s or 0) for t, e, s in rows}
+
+
+async def penalty_amounts(session, task_ids) -> dict[tuple[int, int], int]:
+    """(vazifa, xodim) -> jarima summasi, so'm (bekor qilinmagan)."""
+    if not task_ids:
+        return {}
+    rows = await session.execute(
+        select(VazifaPenalty.task_id, VazifaPenalty.employee_id, func.sum(VazifaPenalty.amount))
+        .where(VazifaPenalty.task_id.in_(task_ids), VazifaPenalty.cancelled_at.is_(None))
+        .group_by(VazifaPenalty.task_id, VazifaPenalty.employee_id))
+    return {(t, e): int(s) for t, e, s in rows if s}
+
+
+async def month_amount(session, employee_id: int, now: datetime) -> int:
+    """/ball: joriy (UTC) oydagi jarima summasi."""
+    return int(await session.scalar(select(func.coalesce(func.sum(VazifaPenalty.amount), 0)).where(
+        VazifaPenalty.employee_id == employee_id, VazifaPenalty.month == logic.kpi_month(now),
+        VazifaPenalty.cancelled_at.is_(None))) or 0)
 
 
 async def employee_task_score(session, task_id: int, employee_id: int) -> float:
@@ -681,13 +711,15 @@ async def overview(session, now: datetime) -> dict:
             VazifaTask.status == DONE, VazifaTask.closed_at >= day_start, VazifaTask.closed_at < day_end)
         .group_by(VazifaTask.department_id))).tuples())
     month_pen = list((await session.execute(
-        select(VazifaTask.department_id, func.coalesce(func.sum(VazifaPenalty.score), 0))
+        select(VazifaTask.department_id, func.coalesce(func.sum(VazifaPenalty.score), 0),
+               func.coalesce(func.sum(VazifaPenalty.amount), 0))
         .join(VazifaTask, VazifaTask.id == VazifaPenalty.task_id)
         .where(VazifaPenalty.month == logic.kpi_month(now), VazifaPenalty.cancelled_at.is_(None))
         .group_by(VazifaTask.department_id))).tuples())
     return {"open": open_tasks, "active": await active_map(session, [t.id for t in open_tasks]),
             "closed_today": {d: int(n) for d, n in closed_today},
-            "penalty": {d: logic.round_ball(s) for d, s in month_pen}}
+            "penalty": {d: logic.round_ball(s) for d, s, _ in month_pen},
+            "amount": {d: int(a) for d, _, a in month_pen if a}}
 
 
 async def visible_scope(session, me: Employee) -> set[int] | None:

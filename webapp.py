@@ -287,6 +287,8 @@ async def task_detail(request):
         "creator": who.get(task.creator_id, "?"),
         "can_control": service.can_manage(me_, task) and task.status in OPEN_STATUSES and me_.role != "observer",
         "ball_hidden": hidden,
+        "penalty_choice": None if hidden or task.penalty_ball is None
+        else logic.penalty_label(task.penalty_ball, task.penalty_sum),
         "assignees": [{
             "employee_id": r.employee_id, "name": who.get(r.employee_id, "?"), "kind": KIND_LABELS.get(r.kind, r.kind),
             "active": r.removed_at is None, "assigned_text": _ts(r.assigned_at), "delivered_text": _ts(r.delivered_at),
@@ -300,9 +302,9 @@ async def task_detail(request):
                     "text": _event_text(e, who)} for e in events],
         "penalties": [] if hidden else [{
             "id": p.id, "employee": who.get(p.employee_id, "?"), "month": logic.month_label(p.month),
-            "score": p.score, "hours": p.hours, "cancelled": p.cancelled_at is not None,
+            "score": p.score, "amount": p.amount, "hours": p.hours, "cancelled": p.cancelled_at is not None,
             "cancelled_by": who.get(p.cancelled_by) if p.cancelled_by else None,
-            "can_cancel": me_.role == "admin" and p.cancelled_at is None and p.score < 0,
+            "can_cancel": me_.role == "admin" and p.cancelled_at is None and (p.score < 0 or p.amount > 0),
         } for p in pens if scope is None or p.employee_id in scope],
     })
 
@@ -412,22 +414,27 @@ async def stats(request):
             select(VazifaAssignee.employee_id, func.count()).where(VazifaAssignee.refused_at >= start,
                                                                    VazifaAssignee.refused_at < end)
             .group_by(VazifaAssignee.employee_id))).all())
-        balls = dict((await session.execute(
-            select(VazifaPenalty.employee_id, func.sum(VazifaPenalty.score))
+        pen_emp = list((await session.execute(
+            select(VazifaPenalty.employee_id, func.sum(VazifaPenalty.score), func.sum(VazifaPenalty.amount))
             .where(VazifaPenalty.month == month, VazifaPenalty.cancelled_at.is_(None))
-            .group_by(VazifaPenalty.employee_id))).all())
-        dep_balls = dict((await session.execute(
-            select(VazifaTask.department_id, func.sum(VazifaPenalty.score))
+            .group_by(VazifaPenalty.employee_id))).tuples())
+        balls = {e: s for e, s, _ in pen_emp}
+        amounts = {e: int(a or 0) for e, _, a in pen_emp}
+        pen_dep = list((await session.execute(
+            select(VazifaTask.department_id, func.sum(VazifaPenalty.score), func.sum(VazifaPenalty.amount))
             .join(VazifaTask, VazifaTask.id == VazifaPenalty.task_id)
             .where(VazifaPenalty.month == month, VazifaPenalty.cancelled_at.is_(None))
-            .group_by(VazifaTask.department_id))).all())
+            .group_by(VazifaTask.department_id))).tuples())
+        dep_balls = {d: s for d, s, _ in pen_dep}
+        dep_amounts = {d: int(a or 0) for d, _, a in pen_dep}
         deps = await service.dept_names(session)
         emp_rows = {e.id: e for e in await session.scalars(select(Employee).where(
             Employee.id.in_({e for _, e, _ in rows} | set(refused) | set(balls) or {0})))}
     per: dict[int, dict] = {}
 
     def acc(emp_id):
-        return per.setdefault(emp_id, {"given": 0, "on_time": 0, "late": 0, "open": 0, "refused": 0, "ball": 0.0})
+        return per.setdefault(emp_id, {"given": 0, "on_time": 0, "late": 0, "open": 0, "refused": 0, "ball": 0.0,
+                                       "amount": 0})
 
     seen = set()
     for task_id, emp_id, refused_at in rows:
@@ -444,6 +451,7 @@ async def stats(request):
         acc(emp_id)["refused"] = n
     for emp_id, s in balls.items():
         acc(emp_id)["ball"] = logic.round_ball(s or 0)
+        acc(emp_id)["amount"] = amounts.get(emp_id, 0)
     people = [dict(v, id=k, name=emp_rows[k].full_name if k in emp_rows else "?",
                    department=deps.get(emp_rows[k].department_id, "") if k in emp_rows else "")
               for k, v in per.items()]
@@ -462,7 +470,8 @@ async def stats(request):
     for dep in dep_balls:
         dep_tot.setdefault(dep, {"given": 0, "on_time": 0, "late": 0, "open": 0, "cancelled": 0})
     departments_ = [dict(v, name=deps.get(k, "Bo'limsiz (ofis)") if k else "Bo'limsiz (ofis)",
-                         ball=logic.round_ball(dep_balls.get(k) or 0)) for k, v in dep_tot.items()]
+                         ball=logic.round_ball(dep_balls.get(k) or 0), amount=dep_amounts.get(k, 0))
+                    for k, v in dep_tot.items()]
     departments_.sort(key=lambda d: (d["ball"], d["name"]))
     return web.json_response({"month": month.strftime("%Y-%m"), "current": current.strftime("%Y-%m"),
                               "label": logic.month_label(month), "people": people, "departments": departments_})
@@ -489,7 +498,8 @@ async def cancel_penalty(request):
     bot = request.config_dict.get("bot")
     if bot and emp.telegram_id and not silent:
         await jobs.send(bot, emp.telegram_id,
-                        f"✅ #{task.id} bo'yicha {fmt_ball(row.score)} ball bekor qilindi ({logic.escape(me_.full_name)})")
+                        f"✅ #{task.id} bo'yicha jarima ({logic.penalty_text(row.score, row.amount)}) bekor qilindi "
+                        f"({logic.escape(me_.full_name)})")
     return web.json_response({"ok": True})
 
 

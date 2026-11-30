@@ -56,6 +56,8 @@ class NewTask(StatesGroup):
     assignee = State()
     deadline = State()
     deadline_manual = State()
+    ball = State()      # jarima bali (2026-11-30)
+    amount = State()    # jarima summasi
     confirm = State()
 
 
@@ -78,7 +80,7 @@ class Delegate(StatesGroup):
 
 # Callback data prefikslari (64 bayt chegarasi — faqat id va qisqa kalitlar):
 #   vz:new:yes|no   vz:dep:<kalit> vz:deps   vz:emp:<id>   vz:brg:<id>   vz:pg:<sahifa>   vz:noop
-#   vz:dl:<preset_index|m>   vz:ok   vz:x   vz:bk (bir qadam orqaga)                                 (yaratish / boshqaga / muddat)
+#   vz:dl:<preset_index|m>   vz:pb:<ball_index>   vz:pa:<summa_index>   vz:ok   vz:x   vz:bk (bir qadam orqaga)                                 (yaratish / boshqaga / muddat)
 #   vz:acc:<task>  vz:ref:<task>  vz:done:<task>                          (ijrochi)
 #   vz:dlg:<task>  vz:dw:<xodim>  vz:dok  vz:self:<task>                  (brigadir)
 #   vz:ap:<task>   vz:back:<task> vz:cn:<task>  vz:re:<task>  vz:chd:<task>  (topshirgan odam / admin)
@@ -282,12 +284,14 @@ async def my_ball(message: Message) -> None:
             await message.answer("Bu bo'limda ball ko'rsatilmaydi.")
             return
         rows = [r for r in await service.month_task_penalties(session, emp.id, now) if not r[3]]
+        amount = await service.month_amount(session, emp.id, now)
     month = logic.MONTHS[now.month]
-    if not rows:
+    if not rows and not amount:
         await message.answer(f"{month}: vazifa bo'yicha jarima yo'q. ✅")
         return
     total = logic.round_ball(sum(r[0] for r in rows))
-    lines = [f"📉 <b>{month} — vazifa jarimalari: {fmt_ball(total)} ball</b>", ""]
+    lines = [f"📉 <b>{month} — vazifa jarimalari: {fmt_ball(total)} ball</b>"]
+    lines += ([f"💰 Jarima summasi: <b>{logic.fmt_sum(amount)}</b>"] if amount else []) + [""]
     lines += [f"• {fmt_ball(s)} — {escape(r[len(logic.REASON_PREFIX):].strip())}" for s, r, _, _ in rows[:10]]
     if len(rows) > 10:
         lines.append(f"… va yana {len(rows) - 10} ta")
@@ -403,9 +407,15 @@ async def on_back(callback: CallbackQuery, state: FSMContext) -> None:
         await state.set_state(NewTask.assignee)
         await callback.answer()
         await _show_assignees(callback, state)
-    elif st in (NewTask.deadline_manual.state, NewTask.confirm.state):
+    elif st in (NewTask.deadline_manual.state, NewTask.ball.state):
         await callback.answer()
         await _ask_deadline(callback, state)
+    elif st == NewTask.amount.state:
+        await callback.answer()
+        await _ask_ball(callback, state)
+    elif st == NewTask.confirm.state:
+        await callback.answer()
+        await _ask_amount(callback, state)
     else:
         await callback.answer(STALE)
         await _drop_markup(callback)
@@ -551,7 +561,47 @@ async def _deadline_chosen(target, state: FSMContext, deadline: datetime) -> Non
     if (await state.get_data()).get("mode") == "chd":
         await _do_change_deadline(target, state, deadline)
         return
-    await _show_confirm(target, state)
+    await _ask_ball(target, state)
+
+
+async def _ask_choice(target, text: str, rows) -> None:
+    rows = rows + [[_b(BACK, "vz:bk"), _b("✖️ Bekor", "vz:x")]]
+    if isinstance(target, CallbackQuery):
+        await _edit(target, text, _kb(rows))
+    else:
+        await target.answer(text, reply_markup=_kb(rows))
+
+
+async def _ask_ball(target, state: FSMContext) -> None:
+    """Jarima bali — muddat o'tsa bir marta yoziladi (2026-11-30)."""
+    await state.set_state(NewTask.ball)
+    labels = [("0" if b == 0 else logic.fmt_ball(-b)) for b in logic.PENALTY_BALLS]
+    rows = [[_b(x, f"vz:pb:{i}") for i, x in enumerate(labels)][j:j + 4] for j in range(0, len(labels), 4)]
+    await _ask_choice(target, "Muddat o'tsa — jarima bali?", rows)
+
+
+async def _ask_amount(target, state: FSMContext) -> None:
+    await state.set_state(NewTask.amount)
+    rows = _pairs([_b("0" if a == 0 else logic.fmt_sum(a), f"vz:pa:{i}") for i, a in enumerate(logic.PENALTY_SUMS)])
+    await _ask_choice(target, "Muddat o'tsa — jarima summasi?", rows)
+
+
+@private.callback_query(F.data.startswith("vz:pb:") | F.data.startswith("vz:pa:"))
+async def on_penalty_choice(callback: CallbackQuery, state: FSMContext) -> None:
+    ball = callback.data.startswith("vz:pb:")
+    values = logic.PENALTY_BALLS if ball else logic.PENALTY_SUMS
+    i = _tid(callback)
+    if await state.get_state() != (NewTask.ball if ball else NewTask.amount).state or not 0 <= i < len(values):
+        await callback.answer(STALE)
+        await _drop_markup(callback)
+        return
+    await callback.answer()
+    if ball:
+        await state.update_data(penalty_ball=values[i])
+        await _ask_amount(callback, state)
+    else:
+        await state.update_data(penalty_sum=values[i])
+        await _show_confirm(callback, state)
 
 
 async def _show_confirm(target, state: FSMContext) -> None:
@@ -564,7 +614,8 @@ async def _show_confirm(target, state: FSMContext) -> None:
         dep_name = service.PICKER_LABEL[data["dep"]]
     lines = ["📋 <b>Yangi vazifa</b>", f"Nomi: {escape(data['title'])}", f"Bo'lim: {escape(dep_name)}",
              f"Ijrochi: {escape(emp.full_name)}" + (" (brigadir)" if data["kind"] == "brigadier" else ""),
-             f"Muddat: {fmt_dt(deadline)} ({fmt_left(deadline, service.utcnow())})"]
+             f"Muddat: {fmt_dt(deadline)} ({fmt_left(deadline, service.utcnow())})",
+             f"Jarima (muddat o'tsa): {logic.penalty_label(data['penalty_ball'], data['penalty_sum'])}"]
     if emp.id not in members or not emp.telegram_id:
         first = escape(emp.full_name.split()[0])
         lines.append(f"\n⚠️ {first} botni hali ochmagan — vazifa u ochganda yetib boradi, muddat esa hozirdan sanaladi.")
@@ -595,7 +646,8 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
             return
         task, row = await service.create_task(
             session, creator, data.get("dep_id") or target.department_id, data["title"], data.get("text") or None, deadline,
-            data["chat_id"], data["message_ids"], data["media"], target.id, data["kind"])
+            data["chat_id"], data["message_ids"], data["media"], target.id, data["kind"],
+            penalty_ball=data["penalty_ball"], penalty_sum=data["penalty_sum"])
         await session.commit()
         task_id, row_id, name = task.id, row.id, target.full_name
     logger.info("vazifa #%s yaratildi: %s -> %s", task_id, creator.id, target.id)
@@ -852,12 +904,14 @@ async def on_proof(message: Message, state: FSMContext) -> None:
         creator = await session.get(Employee, task.creator_id)
         hours = (await service.late_by_employee(session, task, now)).get(emp.id, 0)
         score = await service.employee_task_score(session, task.id, emp.id)
+        amount = (await service.penalty_amounts(session, [task.id])).get((task.id, emp.id), 0)
     await edit_markup(message.bot, message.chat.id, row.card_message_id, None)
     await message.answer(f"✅ Yuborildi. {escape(creator.full_name)} tekshiradi.", parse_mode="HTML")
     if creator and creator.telegram_id:
         await jobs.copy_or_resend(message.bot, creator.telegram_id, message.chat.id, [m["message_id"] for m in media],
                                   [])
-        late = f"{hours} soat kechikdi · {fmt_ball(score)} ball" if hours else "o'z vaqtida"
+        got = logic.penalty_text(score, amount)
+        late = f"{hours} soat kechikdi" + (f" · {got}" if got else "") if hours else "o'z vaqtida"
         await send(message.bot, creator.telegram_id,
                    f"📷 #{task.id} bajarildi deb yuborildi — {escape(emp.full_name)}\n<b>{escape(task.title)}</b>\n"
                    f"Muddat: {fmt_dt(task.deadline)} · {late}", reply_markup=review_kb(task.id))
@@ -896,15 +950,16 @@ async def on_approve(callback: CallbackQuery) -> None:
         people = (await service.active_map(session, [task.id])).get(task.id, [])
         hours = await service.late_by_employee(session, task, now)
         scores = await service.penalty_sums(session, [task.id])
+        amounts = await service.penalty_amounts(session, [task.id])
         silent = await service.is_silent(session, task.department_id)
     await callback.answer("✅ Yopildi")
     await _drop_markup(callback)
     await callback.message.answer(f"✅ #{task.id} qabul qilindi va yopildi.")
     for a, e in people:
-        s = scores.get((task.id, e.id), 0.0)
+        got = logic.penalty_text(scores.get((task.id, e.id), 0.0), amounts.get((task.id, e.id), 0))
         if e.telegram_id:
             await send(callback.bot, e.telegram_id, f"✅ #{task.id} qabul qilindi."
-                       + (f" Jami: {fmt_ball(s)} ball." if s and not silent else ""))
+                       + (f" Jarima: {got}." if got and not silent else ""))
     late = max((hours.get(e.id, 0) for a, e in people), default=0)
     who = ", ".join(e.full_name for a, e in people) or "—"
     when = f"{late} soat kech" if late else "o'z vaqtida"
@@ -1014,15 +1069,16 @@ async def on_cancel_reason(message: Message, state: FSMContext) -> None:
         await session.commit()
         people = (await service.active_map(session, [task.id])).get(task.id, [])
         scores = await service.penalty_sums(session, [task.id])
+        amounts = await service.penalty_amounts(session, [task.id])
         silent = await service.is_silent(session, task.department_id)
     await edit_markup(message.bot, message.chat.id, data.get("card"), None)
     await message.answer(f"✖️ #{task.id} bekor qilindi.")
     for a, e in people:
         await edit_markup(message.bot, e.telegram_id, a.card_message_id, None)
-        s = scores.get((task.id, e.id), 0.0)
+        got = logic.penalty_text(scores.get((task.id, e.id), 0.0), amounts.get((task.id, e.id), 0))
         if e.telegram_id:
             await send(message.bot, e.telegram_id, f"✖️ #{task.id} bekor qilindi. Sabab: {escape(reason)}"
-                       + (f"\nJami: {fmt_ball(s)} ball." if s and not silent else ""))
+                       + (f"\nJarima: {got}." if got and not silent else ""))
     notify_group(message.bot, task.department_id, f"✖️ #{task.id} bekor qilindi — {escape(task.title)}")
 
 

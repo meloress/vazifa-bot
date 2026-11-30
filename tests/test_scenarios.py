@@ -189,6 +189,9 @@ async def main():
     assert fs.texts(101)[-1].startswith("Tushunmadim")
     future = logic.local_now(tf.NOW[0]) + timedelta(days=1)
     await msg(101, text=future.strftime("%d.%m 10:30"))
+    assert fs.texts(101)[-1] == "Muddat o'tsa — jarima bali?"
+    await cb(101, "vz:pb:0")
+    await cb(101, "vz:pa:0")
     assert fs.texts(101)[-1].startswith("📋 <b>Yangi vazifa</b>")
     await sql("UPDATE employees SET is_active = false WHERE id = 5")  # tasdiq oldidan xodim bo'shatildi
     await cb(101, "vz:ok")
@@ -222,10 +225,25 @@ async def main():
     await cb(101, "vz:bk")  # qo'lda yozishdan -> muddat tugmalari
     assert fs.texts(101)[-1] == "Muddat?"
     await cb(101, "vz:dl:0")
-    assert "Ijrochi: Vali Sardorov" in fs.texts(101)[-1] and "vz:bk" in fs.buttons(101)
-    await cb(101, "vz:bk")  # tasdiqdan -> muddat
+    assert fs.texts(101)[-1] == "Muddat o'tsa — jarima bali?" and "vz:bk" in fs.buttons(101)
+    await cb(101, "vz:bk")  # baldan -> muddat
+    assert fs.texts(101)[-1] == "Muddat?"
+    await cb(101, "vz:dl:0")
+    await cb(101, "vz:pb:2")
+    await cb(101, "vz:pa:1")
+    conf = fs.texts(101)[-1]
+    assert "Ijrochi: Vali Sardorov" in conf and "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in conf, conf
+    await cb(101, "vz:bk")  # tasdiqdan -> summa
+    assert fs.texts(101)[-1] == "Muddat o'tsa — jarima summasi?"
+    await cb(101, "vz:bk")  # summadan -> ball
+    assert fs.texts(101)[-1] == "Muddat o'tsa — jarima bali?"
+    await cb(101, "vz:bk")  # baldan -> muddat
     assert fs.texts(101)[-1] == "Muddat?"
     await cb(101, "vz:dl:1")  # 4 soat
+    await cb(101, "vz:pb:9")  # yo'q indeks (soxta tugma)
+    assert answers()[-1] == (handlers.STALE, False)
+    await cb(101, "vz:pb:0")
+    await cb(101, "vz:pa:0")
     await cb(101, "vz:ok")
     await tf.settle()
     tbk = await one(VazifaTask, await last_id())
@@ -275,6 +293,8 @@ async def main():
         await cb(100, "vz:dep:kroy")
         await cb(100, "vz:emp:5")
         await cb(100, "vz:dl:0")
+        await cb(100, "vz:pb:0")
+        await cb(100, "vz:pa:0")
         await cb(100, "vz:ok")
         await tf.settle()
         t = await last_id()
@@ -495,7 +515,7 @@ async def main():
     assert fs.texts(101)[-1].startswith("Sababini matn bilan yozing") and await status(tk) != "cancelled"
     await msg(101, text="Kerak emas")
     assert await status(tk) == "cancelled"
-    assert has(104, f"✖️ #{tk} bekor qilindi. Sabab: Kerak emas\nJami: {logic.fmt_ball(exp(3))} ball.") == 1
+    assert has(104, f"✖️ #{tk} bekor qilindi. Sabab: Kerak emas\nJarima: {logic.fmt_ball(exp(3))} ball.") == 1
     travel(hours=5)
     await tick()
     assert await kpi_for(5, tk) == [exp(3)]  # bekor qilingandan keyin o'smaydi, o'chmaydi
@@ -555,6 +575,101 @@ async def main():
     assert fs.texts(104)[-1].startswith("Assalomu alaykum, Ali Valiyev!")
     await msg(997, text="/vazifalar")
     assert fs.texts(997)[-1] == handlers.NOT_REGISTERED
+
+    # ---- P. Tanlangan jarima (2026-11-30): muddat o'tsa — BIR MARTA ball + summa ---------------------
+    async def amounts(t):
+        async with async_session() as s:
+            return await service.penalty_amounts(s, [t])
+
+    fs.clear()
+    tp = await create(101, "Jarimali vazifa", "kroy", "vz:emp:5", preset=0, ball=2, amount=1, old=False)  # 1 / 50 000
+    task_p = await one(VazifaTask, tp)
+    assert task_p.penalty_ball == 1.0 and task_p.penalty_sum == 50000
+    assert "Kechiksa jarima: -1 ball · 50 000 so'm" in fs.last(104).text, fs.last(104).text
+    assert any("Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in t for t in fs.texts(101))
+    await cb(104, f"vz:acc:{tp}")
+    travel(hours=1, minutes=59)
+    await tick()
+    assert await kpi_for(5, tp) == [] and await amounts(tp) == {}  # hali o'z vaqtida
+    fs.clear()
+    travel(minutes=2)
+    await tick()
+    assert await kpi_for(5, tp) == [-1.0] and await amounts(tp) == {(tp, 5): 50000}
+    assert has(104, f"🔴 #{tp} muddati o'tdi. Jarima: -1 ball · 50 000 so'm.") == 1, fs.texts(104)
+    for _ in range(3):  # soatlar o'tadi — ball o'smaydi (bir marta)
+        travel(hours=10)
+        await tick()
+    assert await kpi_for(5, tp) == [-1.0] and await amounts(tp) == {(tp, 5): 50000}
+    assert has(104, f"🔴 #{tp} hali yopilmagan") and all(
+        "Jarima: -1 ball · 50 000 so'm" in t for t in fs.texts(104) if t.startswith(f"🔴 #{tp} hali"))
+    await msg(104, text="/ball")
+    assert "💰 Jarima summasi: <b>" in fs.texts(104)[-1], fs.texts(104)[-1]
+    await cb(101, f"vz:chd:{tp}")  # muddat uzaytirildi — kechikish yo'q: ball ham, summa ham olinadi (S8)
+    await cb(101, "vz:dl:1")
+    assert await kpi_for(5, tp) == [] and await amounts(tp) == {}
+    travel(hours=5)  # yangi muddatdan ham o'tdi — yana bir marta
+    await tick()
+    assert await kpi_for(5, tp) == [-1.0] and await amounts(tp) == {(tp, 5): 50000}
+    await cb(104, f"vz:done:{tp}")
+    await msg(104, photo=True)
+    assert any(f"📷 #{tp} bajarildi" in t and "kechikdi · -1 ball · 50 000 so'm" in t for t in fs.texts(101))
+    fs.clear()
+    await cb(101, f"vz:ap:{tp}")
+    assert fs.texts(104) == [f"✅ #{tp} qabul qilindi. Jarima: -1 ball · 50 000 so'm."], fs.texts(104)
+
+    t_ok = await create(101, "O'z vaqtida", "kroy", "vz:emp:5", preset=1, ball=6, amount=4, old=False)  # 3 / 200 000
+    await cb(104, f"vz:acc:{t_ok}")
+    await cb(104, f"vz:done:{t_ok}")
+    await msg(104, photo=True)
+    fs.clear()
+    await cb(101, f"vz:ap:{t_ok}")
+    travel(hours=10)
+    await tick()
+    assert await kpi_for(5, t_ok) == [] and await amounts(t_ok) == {}
+    assert [t for t in fs.texts(104) if f"#{t_ok} " in t] == [f"✅ #{t_ok} qabul qilindi."], fs.texts(104)
+
+    t_sum = await create(101, "Faqat summa", "kroy", "vz:emp:5", preset=0, ball=0, amount=2, old=False)  # 0 / 75 000
+    travel(hours=3)
+    await tick()
+    assert await kpi_for(5, t_sum) == [] and await amounts(t_sum) == {(t_sum, 5): 75000}
+    pen_rows = await q(select(db.VazifaPenalty).where(db.VazifaPenalty.task_id == t_sum))
+    assert len(pen_rows) == 1 and pen_rows[0][0].score == 0 and pen_rows[0][0].hours == 1  # kechikish qayd qilindi
+
+    fs.clear()  # silent bo'lim (Raspil): yoziladi, lekin xodimga aytilmaydi
+    t_sil = await create(101, "Raspil jarima", "raspil", "vz:emp:8", preset=0, ball=2, amount=1, old=False)
+    assert "Kechiksa jarima" not in fs.last(107).text
+    travel(hours=3)
+    await tick()
+    assert await kpi_for(8, t_sil) == [-1.0] and await amounts(t_sil) == {(t_sil, 8): 50000}
+    assert has(107, f"🔴 #{t_sil} muddati o'tdi.") == 1 and not any("Jarima" in t for t in fs.texts(107))
+
+    import webapp
+    from aiohttp.test_utils import TestClient, TestServer
+    cl = TestClient(TestServer(webapp.create_app(tf.bot, "testbot")))
+    await cl.start_server()
+
+    async def api_p(tg, method, path):
+        r = await cl.request(method, "/api" + path, headers={"X-Telegram-Init-Data": tf.init_data(tg)})
+        return r.status, await r.json()
+
+    st, card = await api_p(104, "GET", f"/tasks/{tp}")
+    assert st == 200 and card["penalty_choice"] == "-1 ball · 50 000 so'm"
+    live = [p for p in card["penalties"] if not p["cancelled"]]
+    assert [(p["score"], p["amount"]) for p in live] == [(-1.0, 50000)], card["penalties"]
+    st, sil = await api_p(107, "GET", f"/tasks/{t_sil}")
+    assert sil["penalty_choice"] is None and sil["penalties"] == []
+    st, stats_ = await api_p(100, "GET", "/stats")
+    ali = next(p for p in stats_["people"] if p["name"] == "Ali Valiyev")
+    assert ali["amount"] >= 125000, ali  # 50 000 + 75 000
+    assert any(d["amount"] >= 125000 for d in stats_["departments"]), stats_["departments"]
+    fs.clear()
+    st, _ = await api_p(100, "POST", f"/penalties/{live[0]['id']}/cancel")
+    assert st == 200 and await amounts(tp) == {} and await kpi_for(5, tp) == []
+    assert has(104, f"✅ #{tp} bo'yicha jarima (-1 ball · 50 000 so'm) bekor qilindi") == 1, fs.texts(104)
+    await cl.close()
+    fs.clear()  # guruh statistikasi: oy jarimasi + summa
+    await jobs.send_stats(tf.bot, "23:59")
+    assert any("so'm" in t for t in fs.texts(-601) + fs.texts(100)), fs.texts(100)
 
     # ---- O. Mini App: sahifa, statik, ruxsatlar -----------------------------------------------------
     import webapp

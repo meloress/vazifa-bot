@@ -259,12 +259,14 @@ DESC_LIMIT = logic.MESSAGE_LIMIT - 600  # kartaning qolgan qismi uchun joy
 
 
 def assignee_card(task: VazifaTask, dept: str, creator: str, now: datetime, refuse_until: datetime | None,
-                  window_min: int, new: bool = True, attach_missing: bool = False) -> str:
-    """Ijrochi kartasi (TZ §6.4 p.2)."""
+                  window_min: int, new: bool = True, attach_missing: bool = False, silent: bool = False) -> str:
+    """Ijrochi kartasi (TZ §6.4 p.2). Tanlangan jarima — silent bo'limda ko'rsatilmaydi."""
     lines = [f"{'🆕' if new else '📋'} <b>Vazifa #{task.id}</b> · {escape(dept)}",
              f"Berdi: {escape(creator)}",
-             f"Muddat: {fmt_dt(task.deadline)} ({fmt_left(task.deadline, now)})",
-             "", _body(task, DESC_LIMIT)]
+             f"Muddat: {fmt_dt(task.deadline)} ({fmt_left(task.deadline, now)})"]
+    if task.penalty_ball is not None and not silent and (task.penalty_ball or task.penalty_sum):
+        lines.append(f"Kechiksa jarima: {logic.penalty_label(task.penalty_ball, task.penalty_sum)}")
+    lines += ["", _body(task, DESC_LIMIT)]
     if attach_missing:
         lines.append("\n(ilova yuborilmadi — Mini App'da ko'ring)")
     if refuse_until is not None:
@@ -323,7 +325,8 @@ async def deliver(bot: Bot, assignee_id: int, notify_creator_on_fail: bool = Tru
                 refuse_until = (now + timedelta(minutes=total)) if total > 0 else None
                 msg = await send_msg(bot, emp.telegram_id,
                                      assignee_card(task, dept, creator.full_name, now, refuse_until,
-                                                   total, attach_missing=status == "missing"),
+                                                   total, attach_missing=status == "missing",
+                                                   silent=await service.is_silent(session, task.department_id)),
                                      reply_markup=assignee_kb(task.id, row.kind, False, refuse_until is not None))
         if msg is not None:
             service.mark_delivered(session, row, msg.message_id, now)
@@ -345,7 +348,9 @@ async def resend_card(bot: Bot, session, task: VazifaTask, row: VazifaAssignee, 
     Chaqiruvchi commit qiladi (card_message_id)."""
     dept, creator = await task_context(session, task)
     now = service.utcnow()
-    text = (f"{header}\n\n" if header else "") + assignee_card(task, dept, creator, now, None, 0, new=False)
+    silent = await service.is_silent(session, task.department_id)
+    text = (f"{header}\n\n" if header else "") + assignee_card(task, dept, creator, now, None, 0, new=False,
+                                                               silent=silent)
     msg = await send_msg(bot, emp.telegram_id, text, reply_markup=assignee_kb(task.id, row.kind, True, False)) \
         if emp.telegram_id else None
     if msg is not None:
@@ -484,10 +489,16 @@ async def _phase_overdue(session, s, now, out: _Out) -> None:
         if task.last_overdue_notice_at is None:
             task.last_overdue_notice_at = now
             service.add_event(session, task.id, None, "overdue", at=now)
+            if hide:
+                note = ""
+            elif task.penalty_ball is None:  # eski vazifa — soatlik formula
+                note = " Har boshlangan soat uchun jarima ball yoziladi."
+            elif task.penalty_ball or task.penalty_sum:
+                note = f" Jarima: {logic.penalty_label(task.penalty_ball, task.penalty_sum)}."
+            else:
+                note = ""
             for a, e in people:
-                out.msgs.append((e.telegram_id, f"🔴 #{task.id} muddati o'tdi."
-                                 + ("" if hide else " Har boshlangan soat uchun jarima ball yoziladi."),
-                                 {}, (task.id, e.id)))
+                out.msgs.append((e.telegram_id, f"🔴 #{task.id} muddati o'tdi.{note}", {}, (task.id, e.id)))
             active = (await service.active_map(session, [task.id])).get(task.id, [])
             names = ", ".join(e.full_name for a, e in active)
             creator = await session.get(Employee, task.creator_id)
@@ -498,9 +509,11 @@ async def _phase_overdue(session, s, now, out: _Out) -> None:
             out.groups.append((task.department_id, f"🔴 #{task.id} kechikmoqda — {escape(names or '—')}"))
         elif s.overdue_repeat_hours > 0 and now - task.last_overdue_notice_at >= timedelta(hours=s.overdue_repeat_hours):
             task.last_overdue_notice_at = now
+            scores = await service.penalty_sums(session, [task.id])
+            amounts = await service.penalty_amounts(session, [task.id])
             for a, e in people:
-                score = await service.employee_task_score(session, task.id, e.id)
-                ball = "" if hide or not score else f" Hozircha: {fmt_ball(score)} ball"
+                got = logic.penalty_text(scores.get((task.id, e.id), 0.0), amounts.get((task.id, e.id), 0))
+                ball = "" if hide or not got else f" Jarima: {got}"
                 out.msgs.append((e.telegram_id, f"🔴 #{task.id} hali yopilmagan — {fmt_left(task.deadline, now)}.{ball}",
                                  {}, (task.id, e.id)))
 
@@ -637,11 +650,13 @@ def build_stats(data: dict, depts: dict[int, str], visible: set[int], silent: se
                 c[1] += t in overdue
         name = depts.get(dep, "?") if dep is not None else "Bo'limsiz (ofis)"
         penalty = data["penalty"].get(dep, 0.0)
+        amount = data.get("amount", {}).get(dep, 0)
         per_dept[dep] = logic.dept_stats_text(
             name, now, len(tasks), len(overdue), review, data["closed_today"].get(dep, 0),
             None if dep in silent else penalty,
-            sorted(((n, c, o) for n, (c, o) in people.items()), key=lambda x: (-x[1], x[0])))
-        rows.append((name, len(tasks), len(overdue), review, data["closed_today"].get(dep, 0), penalty))
+            sorted(((n, c, o) for n, (c, o) in people.items()), key=lambda x: (-x[1], x[0])),
+            0 if dep in silent else amount)
+        rows.append((name, len(tasks), len(overdue), review, data["closed_today"].get(dep, 0), penalty, amount))
     late = sorted((t for t in data["open"] if logic.is_overdue(t.status, t.deadline, now)), key=lambda t: t.deadline)
     top = [(t.id, t.title, ", ".join(e.full_name for a, e in data["active"].get(t.id, [])) or "—",
             fmt_left(t.deadline, now)) for t in late[:TOP_LATE]]

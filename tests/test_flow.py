@@ -208,8 +208,16 @@ async def penalties(task_id):
                                   .order_by(VazifaPenalty.month))]
 
 
-async def create(creator_tg, content, dep, pick, preset=0, photo=False):
-    """Yaratish oqimi: xabar -> Ha -> bo'lim -> ijrochi -> muddat tugmasi -> Yuborish."""
+async def legacy(task_id):
+    """Eski (2026-11-30 gacha) vazifa: tanlangan jarima yo'q — soatlik formula (TZ §7)."""
+    async with async_session() as s:
+        await s.execute(text(f"UPDATE vazifa_tasks SET penalty_ball = NULL WHERE id = {int(task_id)}"))
+        await s.commit()
+
+
+async def create(creator_tg, content, dep, pick, preset=0, photo=False, ball=0, amount=0, old=True):
+    """Yaratish oqimi: xabar -> Ha -> bo'lim -> ijrochi -> muddat -> jarima bali -> summa -> Yuborish.
+    old=True — keyin eski vazifaga aylantiriladi (soatlik formula testlari uchun)."""
     if photo:
         await msg(creator_tg, photo=True, caption=content)
     else:
@@ -219,10 +227,15 @@ async def create(creator_tg, content, dep, pick, preset=0, photo=False):
     await cb(creator_tg, f"vz:dep:{dep}")
     await cb(creator_tg, pick)
     await cb(creator_tg, f"vz:dl:{preset}")
+    await cb(creator_tg, f"vz:pb:{ball}")
+    await cb(creator_tg, f"vz:pa:{amount}")
     await cb(creator_tg, "vz:ok")
     await settle()
     async with async_session() as s:
-        return await s.scalar(select(VazifaTask.id).order_by(VazifaTask.id.desc()).limit(1))
+        tid = await s.scalar(select(VazifaTask.id).order_by(VazifaTask.id.desc()).limit(1))
+    if old:
+        await legacy(tid)
+    return tid
 
 
 async def main():
@@ -257,13 +270,21 @@ async def main():
     await cb(101, "vz:emp:5")
     assert fs.last(101).text == "Muddat?"
     await cb(101, "vz:dl:0")  # +2h
+    assert fs.last(101).text == "Muddat o'tsa — jarima bali?"
+    assert fs.buttons(101) == [f"vz:pb:{i}" for i in range(7)] + ["vz:bk", "vz:x"], fs.buttons(101)
+    await cb(101, "vz:pb:0")
+    assert fs.last(101).text == "Muddat o'tsa — jarima summasi?"
+    assert fs.buttons(101) == [f"vz:pa:{i}" for i in range(5)] + ["vz:bk", "vz:x"], fs.buttons(101)
+    await cb(101, "vz:pa:0")
     confirm = fs.last(101).text
+    assert "Jarima (muddat o'tsa): yo'q" in confirm, confirm
     assert "Nomi: Eshik qiyshiq — tuzatish" in confirm and "Ijrochi: Ali Valiyev" in confirm and "⚠️" not in confirm
     await asyncio.gather(cb(101, "vz:ok"), cb(101, "vz:ok"))  # bir vaqtda ikki marta — ikkinchi vazifa YO'Q
     await settle()
     tasks = await q(select(VazifaTask))
     assert len(tasks) == 1, tasks
     t1 = tasks[0][0]
+    await legacy(t1.id)
     assert t1.status == "sent" and t1.title == "Eshik qiyshiq — tuzatish" and t1.department_id == 1
     assert abs((t1.deadline - NOW[0]).total_seconds() - 7200) < 2
     copies = [c for c in fs.calls if isinstance(c, CopyMessages)]
@@ -308,7 +329,7 @@ async def main():
     fs.clear()
     await jobs.tick(bot)
     rep = [t for t in fs.texts(104) if "hali yopilmagan" in t]
-    assert len(rep) == 1 and "Hozircha: -0,42 ball" in rep[0], rep
+    assert len(rep) == 1 and "Jarima: -0,42 ball" in rep[0], rep
     assert fs.texts(101) == []  # creator'ga takror yo'q
     assert (await kpi(5))[0][0] == -0.54  # 13 soat
 
@@ -345,7 +366,7 @@ async def main():
     await settle()
     t1r = await one(VazifaTask, t1.id)
     assert t1r.status == "done" and t1r.closed_at is not None
-    assert fs.texts(104) == [f"✅ #{t1.id} qabul qilindi. Jami: -0,63 ball."], fs.texts(104)
+    assert fs.texts(104) == [f"✅ #{t1.id} qabul qilindi. Jarima: -0,63 ball."], fs.texts(104)
     assert len(await q(select(VazifaEvent).where(VazifaEvent.task_id == t1.id, VazifaEvent.kind == "done"))) == 1
 
     # ---- 2. Brigadirga -> ishchilarga taqsimlash -> rad -> "o'zim bajaraman" -> muddat -> bekor ----------
@@ -405,9 +426,12 @@ async def main():
     await cb(101, "vz:dep:kroy")
     await cb(101, "vz:emp:7")
     await cb(101, "vz:dl:0")
+    await cb(101, "vz:pb:0")
+    await cb(101, "vz:pa:0")
     assert "botni hali ochmagan" in fs.last(101).text
     await cb(101, "vz:ok")
     t3 = (await q(select(VazifaTask.id).order_by(VazifaTask.id.desc()).limit(1)))[0][0]
+    await legacy(t3)
     assert any(f"#{t3} yetib bormadi. Unga havola yuboring: t.me/testbot?start=v{t3}" in t for t in fs.texts(101))
     r3 = (await q(select(VazifaAssignee).where(VazifaAssignee.task_id == t3)))[0][0]
     assert r3.delivered_at is None
@@ -524,9 +548,12 @@ async def main():
     await cb(100, "vz:dep:kroy")
     await cb(100, "vz:emp:5")
     await cb(100, "vz:dl:0")
+    await cb(100, "vz:pb:0")
+    await cb(100, "vz:pa:0")
     await cb(100, "vz:ok")
     await settle()
     assert len(await q(select(VazifaTask.id))) == n_before + 1
+    await legacy((await q(select(VazifaTask.id).order_by(VazifaTask.id.desc()).limit(1)))[0][0])
     t8 = await one(VazifaTask, (await q(select(VazifaTask.id).order_by(VazifaTask.id.desc()).limit(1)))[0][0])
     assert len(t8.source_message_ids) == 2 and t8.title == "Albomli vazifa"
     copies = [c for c in fs.calls if isinstance(c, CopyMessages) and c.chat_id == 104]
@@ -656,7 +683,7 @@ async def main():
     assert st == 403  # faqat admin
     fs.clear()
     st, _ = await api(100, "POST", f"/penalties/{pid}/cancel")
-    assert st == 200 and any("bo'yicha -0,63 ball bekor qilindi (Admin Adminov)" in t for t in fs.texts(104))
+    assert st == 200 and any("bo'yicha jarima (-0,63 ball) bekor qilindi (Admin Adminov)" in t for t in fs.texts(104))
     st, _ = await api(100, "POST", f"/penalties/{pid}/cancel")
     assert st == 409
     assert [r for r in await kpi(5) if f"#{t1.id} " in r[1]] == []
