@@ -160,9 +160,9 @@ async def main():
     assert fs.texts(101)[-1] == "Bekor qilinadigan narsa yo'q."
     await msg(101, text="/nimadir")
     assert fs.texts(101)[-1].startswith("Bunday buyruq yo'q")
-    for tg in (102, 103, 108):  # kuzatuvchi, brigadir, sotuvchi — vazifa bera olmaydi
+    for tg in (102, 103):  # kuzatuvchi, (Ustanovka bo'lmagan) brigadir — vazifa bera olmaydi
         await msg(tg, text="Vazifa bor")
-        assert "faqat admin va rahbar" in fs.texts(tg)[-1], tg
+        assert "Vazifani faqat admin, rahbar" in fs.texts(tg)[-1], tg
     await msg(999, text="salom")
     assert fs.texts(999)[-1] == handlers.NOT_REGISTERED
 
@@ -444,7 +444,7 @@ async def main():
     await msg(104, text="/bekor")
     assert fs.texts(104)[-1] == "Bekor qilindi." and await status(th) == "sent"
     await msg(104, photo=True)  # holatsiz rasm — isbot emas
-    assert "faqat admin va rahbar" in fs.texts(104)[-1] and await status(th) == "sent"
+    assert "Vazifani faqat admin, rahbar" in fs.texts(104)[-1] and await status(th) == "sent"
     await cb(104, f"vz:done:{th}")
     await raw(104, video=Video(file_id="pv", file_unique_id="pvu", width=1, height=1, duration=1))
     assert await status(th) == "review" and [m.file_type for m in await media(th, "proof")] == ["video"]
@@ -670,6 +670,78 @@ async def main():
     fs.clear()  # guruh statistikasi: oy jarimasi + summa
     await jobs.send_stats(tf.bot, "23:59")
     assert any("so'm" in t for t in fs.texts(-601) + fs.texts(100)), fs.texts(100)
+
+    # ---- Q. Kim vazifa beradi (2026-11-30); "📢 Barchaga" — har biriga alohida vazifa --------------
+    await sql("INSERT INTO departments (id, name, module) VALUES (9, 'Ustanovka', 'fasad_sex')")
+    await sql("INSERT INTO employees (id, telegram_id, full_name, phone_number, role, department_id) VALUES "
+              "(36, 136, 'Ustanovka Brigadir', '+998930000036', 'brigadier', 9)")
+    await sql("INSERT INTO brigades (id, name, department_id, brigadier_id) VALUES (3, 'Ustanovka brigada', 9, 36)")
+    await msg(136, text="/start")
+    async with async_session() as s:
+        who_can = {i: await service.is_creator(s, await s.get(Employee, i)) for i in (1, 2, 3, 4, 5, 9, 36)}
+    assert who_can == {1: True, 2: True, 3: False, 4: False, 5: False, 9: True, 36: True}, who_can
+    for tg in (108, 136):  # sotuvchi, Ustanovka brigadiri — beradi, lekin "Barchaga" yo'q
+        await msg(tg, text=f"Vazifa {tg}")
+        assert fs.texts(tg)[-1] == "Bundan vazifa yaratamizmi?", (tg, fs.texts(tg)[-1:])
+        await cb(tg, "vz:new:yes")
+        assert "vz:dep:all" not in fs.buttons(tg) and "vz:dep:kroy" in fs.buttons(tg)
+        fs.clear()
+        await cb(tg, "vz:dep:all")  # soxta tugma
+        assert answers()[-1] == (NO, True)
+        await cb(tg, "vz:x")
+    ts = await create(108, "Sotuvchidan", "kroy", "vz:emp:6", old=False)
+    tu = await create(136, "Ustanovkadan", "kroy", "vz:emp:6", old=False)
+    assert (await one(VazifaTask, ts)).creator_id == 9 and (await one(VazifaTask, tu)).creator_id == 36
+    await msg(103, text="Kroychi brigadiri vazifa bermoqchi")
+    assert fs.texts(103)[-1].startswith("Vazifani faqat admin, rahbar")
+    await msg(108, text="/ulash", chat_type="group", chat_id=-700)  # guruhni faqat admin/rahbar ulaydi
+    assert fs.texts(-700) == []
+
+    async with async_session() as s:
+        expected = {e.id for e in await service.everyone(s, 2)}
+    assert 2 not in expected and {1, 5, 6, 9, 36} <= expected
+    fs.clear()
+    await msg(101, text="Ertaga 09:00 majlis — hamma kelsin")
+    await cb(101, "vz:new:yes")
+    assert fs.buttons(101)[0] == "vz:dep:all"
+    await cb(101, "vz:dep:all")
+    assert fs.texts(101)[-1] == "Muddat?"
+    await cb(101, "vz:bk")  # muddatdan -> bo'lim (ijrochi qadami yo'q)
+    assert fs.texts(101)[-1] == "Qaysi bo'lim?"
+    await cb(101, "vz:dep:all")
+    await cb(101, "vz:dl:0")
+    await cb(101, "vz:pb:2")
+    await cb(101, "vz:pa:1")
+    conf = fs.texts(101)[-1]
+    assert f"Ijrochi: 📢 Barchaga — {len(expected)} kishi" in conf and "Bo'lim:" not in conf, conf
+    assert "Botni hali ochmagan:" in conf and "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in conf
+    await asyncio.gather(cb(101, "vz:ok"), cb(101, "vz:ok"))  # ikki marta bosildi — bir marta yaratiladi
+    await tf.settle()
+    made = [r[0] for r in await q(select(VazifaTask).where(VazifaTask.title == "Ertaga 09:00 majlis — hamma kelsin"))]
+    assert len(made) == len(expected), (len(made), len(expected))
+    rows_ = {r[0].task_id: r[0] for r in await q(select(db.VazifaAssignee).where(
+        db.VazifaAssignee.task_id.in_([t.id for t in made])))}
+    assert len(rows_) == len(made) and {r.employee_id for r in rows_.values()} == expected  # har biriga bitta
+    emps = {i: await one(Employee, i) for i in expected}
+    for t in made:
+        e = emps[rows_[t.id].employee_id]
+        assert t.creator_id == 2 and t.penalty_ball == 1.0 and t.penalty_sum == 50000 and t.status == "sent"
+        assert t.department_id == e.department_id
+    summary = [x for x in fs.texts(101) if x.startswith("✅ 📢 Barchaga yuborildi:")]
+    assert len(summary) == 1 and f"{len(made)} ta vazifa" in summary[0] and "Yetib bormadi" in summary[0], summary
+    assert "Bloklagan Qodir" in summary[0] and not any(x.startswith("✅ Vazifa #") for x in fs.texts(101))
+    assert not any("yetib bormadi. Unga havola" in x for x in fs.texts(101))  # har biri uchun alohida emas
+    assert has(-601, "→ barchaga (") == 1 and not any("majlis" in x for x in fs.texts(-100600))
+    assert has(104, "🆕 <b>Vazifa #") == 1 and has(105, "🆕 <b>Vazifa #") == 1 and has(136, "🆕 <b>Vazifa #") == 1
+    ali_t = next(t.id for t in made if rows_[t.id].employee_id == 5)
+    vali_t = next(t.id for t in made if rows_[t.id].employee_id == 6)
+    await cb(104, f"vz:done:{ali_t}")  # har biri mustaqil
+    await msg(104, photo=True)
+    assert await status(ali_t) == "review" and await status(vali_t) == "sent"
+    for t in made + [await one(VazifaTask, ts), await one(VazifaTask, tu)]:
+        async with async_session() as s:
+            service.cancel_task(s, await service.lock_task(s, t.id), 2, "test", tf.NOW[0])
+            await s.commit()
 
     # ---- O. Mini App: sahifa, statik, ruxsatlar -----------------------------------------------------
     import webapp

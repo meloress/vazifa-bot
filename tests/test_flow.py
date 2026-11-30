@@ -253,14 +253,14 @@ async def main():
     await msg(999, text="/start")
     assert "telefon" in fs.texts(999)[-1]
     await msg(104, text="salom")  # oddiy ishchi vazifa ocholmaydi
-    assert "faqat admin va rahbar" in fs.texts(104)[-1]
+    assert "Vazifani faqat admin, rahbar" in fs.texts(104)[-1]
 
     # ---- 1. Rasmli vazifa: yaratish -> yetkazish -> qabul -> kechikish -> ball ------------------
     fs.clear()
     await msg(101, photo=True, caption="Eshik qiyshiq — tuzatish\nChap eshik 2 sm pastda")
     await cb(101, "vz:new:yes")
     deps = fs.buttons(101)
-    assert deps == [f"vz:dep:{k}" for k, _, _ in service.PICKER] + ["vz:bk", "vz:x"], deps  # TZ §6.2 ro'yxati
+    assert deps == ["vz:dep:all"] + [f"vz:dep:{k}" for k, _, _ in service.PICKER] + ["vz:bk", "vz:x"], deps  # TZ §6.2 ro'yxati
     await cb(101, "vz:dep:kroy")
     picker = fs.last(101)
     assert "Kimga? (Kroychi)" in picker.text and "⚠️" in picker.text

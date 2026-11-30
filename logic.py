@@ -25,7 +25,9 @@ MESSAGE_LIMIT = 3800  # Telegram 4096, zaxira bilan
 CAPTION_LIMIT = 1000  # Telegram caption 1024
 TITLE_LIMIT = 80
 ALBUM_WAIT_SEC = 1.5  # albom (media_group) qismlari shu vaqt ichida yig'iladi
-CREATOR_ROLES = ("admin", "supervisor")  # vazifa ochadi: admin va rahbar (2026-11-28, user)
+# Vazifa ochadi (2026-11-30, user): admin, rahbar, hamma sotuvchi + Ustanovka brigadiri (service.is_creator).
+CREATOR_ROLES = ("admin", "supervisor", "seller")
+MANAGER_ROLES = ("admin", "supervisor")  # "📢 Barchaga" va guruhni /ulash
 VIEWER_ROLES = ("admin", "supervisor", "observer")  # Mini App'da hamma vazifani ko'radi
 
 MONTHS = ["", "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul",

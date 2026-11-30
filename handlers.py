@@ -119,6 +119,13 @@ async def _me(telegram_id: int) -> Employee | None:
         return await service.employee_by_tg(session, telegram_id)
 
 
+async def _creator(emp: Employee | None) -> bool:
+    if emp is None:
+        return False
+    async with async_session() as session:
+        return await service.is_creator(session, emp)
+
+
 async def _drop_markup(callback: CallbackQuery) -> None:
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
@@ -192,7 +199,7 @@ async def start(message: Message, state: FSMContext | None = None) -> None:
         pending = await service.undelivered_for(session, emp.id)
     await jobs.set_menu(message.bot, message.chat.id)
     hint = ("Vazifa berish: rasm, video yoki matnni shu yerga yuboring (forward ham bo'ladi)."
-            if service.is_creator(emp) else "Sizga vazifa berilsa, shu yerga keladi.")
+            if await _creator(emp) else "Sizga vazifa berilsa, shu yerga keladi.")
     await message.answer(f"Assalomu alaykum, {escape(emp.full_name)}!\n{hint}\n"
                          "Ro'yxat: pastdagi «Vazifalar» tugmasi yoki /vazifalar", parse_mode="HTML")
     # Ochmagan paytida yetkazilmay qolgan vazifalar — hozir (TZ §6.1, §8.6)
@@ -258,12 +265,13 @@ async def my_tasks(message: Message) -> None:
             select(VazifaTask).join(VazifaAssignee, VazifaAssignee.task_id == VazifaTask.id)
             .where(VazifaAssignee.employee_id == emp.id, VazifaAssignee.removed_at.is_(None),
                    VazifaTask.status.in_(OPEN_STATUSES)).order_by(VazifaTask.deadline).distinct()))
+        creator = await service.is_creator(session, emp)
         given = list(await session.scalars(
             select(VazifaTask).where(VazifaTask.creator_id == emp.id, VazifaTask.status.in_(OPEN_STATUSES))
-            .order_by(VazifaTask.deadline))) if service.is_creator(emp) else []
+            .order_by(VazifaTask.deadline))) if creator else []
     lines = ["📋 <b>Ochiq vazifalarim</b>"]
     lines += [logic.task_line(t.id, t.title, t.status, t.deadline, now) for t in mine] or ["Sizda ochiq vazifa yo'q."]
-    if service.is_creator(emp):
+    if creator:
         lines += ["", "📤 <b>Men bergan ochiq vazifalar</b>"]
         lines += [logic.task_line(t.id, t.title, t.status, t.deadline, now) for t in given] or ["Yo'q."]
     parts = logic.split_text("\n".join(lines))
@@ -303,7 +311,7 @@ async def my_ball(message: Message) -> None:
 @groups.message(Command("ulash"))
 async def link_group(message: Message) -> None:
     emp = await _me(message.from_user.id) if message.from_user else None
-    if emp is None or not service.is_creator(emp):
+    if emp is None or emp.role not in logic.MANAGER_ROLES:
         return  # boshqalar yozsa — javob yo'q
     async with async_session() as session:
         deps = await service.departments(session)
@@ -319,7 +327,7 @@ async def link_group_private(message: Message) -> None:
 @router.callback_query(F.data.startswith("vz:gl:"))
 async def on_link_group(callback: CallbackQuery) -> None:
     emp = await _me(callback.from_user.id)
-    if emp is None or not service.is_creator(emp):
+    if emp is None or emp.role not in logic.MANAGER_ROLES:
         await callback.answer(NO_RIGHT, show_alert=True)
         return
     dep = _tid(callback) or None
@@ -378,6 +386,8 @@ async def _ask_department(target, state: FSMContext) -> None:
     await state.set_state(NewTask.department)
     rows = _pairs([_b(label, f"vz:dep:{key}") for key, label, _ in service.PICKER])
     data = await state.get_data()
+    if data.get("mode") == "new" and (await _me(target.from_user.id)).role in logic.MANAGER_ROLES:
+        rows = [[_b("📢 Barchaga", "vz:dep:all")]] + rows  # majlis va h.k. — har biriga alohida vazifa
     rows += [([_b(BACK, "vz:bk")] if data.get("mode") == "new" else []) + [_b("✖️ Bekor", "vz:x")]]
     text = f"#{data['task_id']} — kimga beramiz? Qaysi bo'lim?" if data.get("mode") == "re" else "Qaysi bo'lim?"
     if isinstance(target, CallbackQuery):
@@ -404,8 +414,11 @@ async def on_back(callback: CallbackQuery, state: FSMContext) -> None:
         await callback.answer()
         await _edit(callback, "Bundan vazifa yaratamizmi?", _ask_kb())
     elif st == NewTask.deadline.state and mode == "new":
-        await state.set_state(NewTask.assignee)
         await callback.answer()
+        if (await state.get_data()).get("dep") == "all":
+            await _ask_department(callback, state)
+            return
+        await state.set_state(NewTask.assignee)
         await _show_assignees(callback, state)
     elif st in (NewTask.deadline_manual.state, NewTask.ball.state):
         await callback.answer()
@@ -438,9 +451,18 @@ async def on_back_to_deps(callback: CallbackQuery, state: FSMContext) -> None:
 @private.callback_query(F.data.startswith("vz:dep:"))
 async def on_department(callback: CallbackQuery, state: FSMContext) -> None:
     key = callback.data.split(":", 2)[2]
-    if await state.get_state() != NewTask.department.state or key not in service.PICKER_LABEL:
+    if await state.get_state() != NewTask.department.state or key not in service.PICKER_LABEL and key != "all":
         await callback.answer(STALE)
         await _drop_markup(callback)
+        return
+    if key == "all":
+        data = await state.get_data()
+        if data.get("mode") != "new" or (await _me(callback.from_user.id)).role not in logic.MANAGER_ROLES:
+            await callback.answer(NO_RIGHT, show_alert=True)
+            return
+        await state.update_data(dep="all", assignee_id=None, kind="direct")
+        await callback.answer()
+        await _ask_deadline(callback, state)
         return
     await state.update_data(dep=key, page=0)
     await state.set_state(NewTask.assignee)
@@ -608,15 +630,23 @@ async def _show_confirm(target, state: FSMContext) -> None:
     await state.set_state(NewTask.confirm)
     data = await state.get_data()
     deadline = datetime.fromisoformat(data["deadline"])
+    everyone = data["dep"] == "all"
     async with async_session() as session:
-        emp = await session.get(Employee, data["assignee_id"])
+        emp = await session.get(Employee, data["assignee_id"]) if not everyone else None
+        people = await service.everyone(session, (await service.employee_by_tg(session, target.from_user.id)).id) \
+            if everyone else []
         members = await service.member_ids(session)
-        dep_name = service.PICKER_LABEL[data["dep"]]
-    lines = ["📋 <b>Yangi vazifa</b>", f"Nomi: {escape(data['title'])}", f"Bo'lim: {escape(dep_name)}",
-             f"Ijrochi: {escape(emp.full_name)}" + (" (brigadir)" if data["kind"] == "brigadier" else ""),
-             f"Muddat: {fmt_dt(deadline)} ({fmt_left(deadline, service.utcnow())})",
-             f"Jarima (muddat o'tsa): {logic.penalty_label(data['penalty_ball'], data['penalty_sum'])}"]
-    if emp.id not in members or not emp.telegram_id:
+    who = (f"📢 Barchaga — {len(people)} kishi (har biriga alohida vazifa)" if everyone
+           else escape(emp.full_name) + (" (brigadir)" if data["kind"] == "brigadier" else ""))
+    lines = ["📋 <b>Yangi vazifa</b>", f"Nomi: {escape(data['title'])}"]
+    lines += [] if everyone else [f"Bo'lim: {escape(service.PICKER_LABEL[data['dep']])}"]
+    lines += [f"Ijrochi: {who}",
+              f"Muddat: {fmt_dt(deadline)} ({fmt_left(deadline, service.utcnow())})",
+              f"Jarima (muddat o'tsa): {logic.penalty_label(data['penalty_ball'], data['penalty_sum'])}"]
+    closed = [p for p in people if p.id not in members or not p.telegram_id]
+    if closed:
+        lines.append(f"\n⚠️ Botni hali ochmagan: {len(closed)} kishi — ularga /start bosganda yetib boradi.")
+    elif emp is not None and (emp.id not in members or not emp.telegram_id):
         first = escape(emp.full_name.split()[0])
         lines.append(f"\n⚠️ {first} botni hali ochmagan — vazifa u ochganda yetib boradi, muddat esa hozirdan sanaladi.")
     kb = _kb([[_b("✅ Yuborish", "vz:ok")], [_b(BACK, "vz:bk"), _b("✖️ Bekor", "vz:x")]])
@@ -638,10 +668,14 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     await _drop_markup(callback)
     deadline = datetime.fromisoformat(data["deadline"])
+    if data["dep"] == "all":
+        await _submit_all(callback, data, deadline)
+        return
     async with async_session() as session:
         creator = await service.employee_by_tg(session, callback.from_user.id)
         target = await session.get(Employee, data["assignee_id"])
-        if creator is None or not service.is_creator(creator) or target is None or not target.is_active:
+        if creator is None or not await service.is_creator(session, creator) or target is None \
+                or not target.is_active:
             await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q yoki xodim faol emas.")
             return
         task, row = await service.create_task(
@@ -658,6 +692,40 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
                                   parse_mode="HTML", reply_markup=controls_kb(task))
     notify_group(callback.bot, task.department_id,
                  f"🆕 #{task_id} {escape(task.title)} → {escape(name)} · muddat {fmt_dt(deadline)}")
+
+
+async def _submit_all(callback: CallbackQuery, data: dict, deadline: datetime) -> None:
+    """"📢 Barchaga" (rahbar/admin): har faol xodimga ALOHIDA oddiy vazifa (qabul/rad, isbot, jarima) —
+    bitta tranzaksiyada; creator'ga bitta yig'ma xabar, umumiy guruhga bitta e'lon (shovqin bo'lmasin)."""
+    async with async_session() as session:
+        creator = await service.employee_by_tg(session, callback.from_user.id)
+        if creator is None or creator.role not in logic.MANAGER_ROLES:
+            await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q.")
+            return
+        made = []
+        for e in await service.everyone(session, creator.id):
+            task, row = await service.create_task(
+                session, creator, e.department_id, data["title"], data.get("text") or None, deadline,
+                data["chat_id"], data["message_ids"], data["media"], e.id, "direct",
+                penalty_ball=data["penalty_ball"], penalty_sum=data["penalty_sum"])
+            made.append((task.id, row.id, e.full_name))
+        await session.commit()
+    if not made:
+        await callback.message.answer("Faol xodim yo'q — vazifa yaratilmadi.")
+        return
+    logger.info("vazifa barchaga: #%s–#%s (%s ta) — %s", made[0][0], made[-1][0], len(made), creator.id)
+    failed = [name for task_id, row_id, name in made
+              if not await jobs.deliver(callback.bot, row_id, notify_creator_on_fail=False)]
+    span = f"#{made[0][0]}–#{made[-1][0]}" if len(made) > 1 else f"#{made[0][0]}"
+    text = (f"✅ 📢 Barchaga yuborildi: {len(made)} ta vazifa ({span}). Muddat: {fmt_dt(deadline)}.\n"
+            "Har biri alohida: tekshiruvga kelganini shu yerda qabul qilasiz; ro'yxat — /vazifalar yoki Mini App.")
+    if failed:
+        text += (f"\n\n⚠️ Yetib bormadi ({len(failed)}) — botni ochmagan yoki bloklagan, /start bosganda boradi:\n"
+                 + escape(", ".join(failed)))
+    for part in logic.split_text(text):
+        await callback.message.answer(part, parse_mode="HTML")
+    notify_group(callback.bot, None, f"📢 {span} {escape(data['title'])} → barchaga ({len(made)} kishi) · "
+                                     f"muddat {fmt_dt(deadline)}")
 
 
 # --- Qabul va rad etish (TZ §6.5) -----------------------------------------------------------------
@@ -1176,8 +1244,9 @@ async def other(message: Message, state: FSMContext) -> None:
     if (message.text or "").startswith("/"):
         await message.answer("Bunday buyruq yo'q. /vazifalar, /ball, /bekor")
         return
-    if not service.is_creator(emp):
-        await message.answer("Vazifani faqat admin va rahbar beradi. Sizning vazifalaringiz: /vazifalar")
+    if not await _creator(emp):
+        await message.answer("Vazifani faqat admin, rahbar, sotuvchilar va Ustanovka brigadiri beradi. "
+                             "Sizning vazifalaringiz: /vazifalar")
         return
     msgs = await collect(message)
     if msgs is None:

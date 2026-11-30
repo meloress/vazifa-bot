@@ -164,7 +164,8 @@ commit. Ruxsat etilmagan o'tish (masalan, ikki marta bosilgan tugma) — jim e't
 Kim nima qila oladi:
 | Amal | Kim |
 |---|---|
-| Yaratish | `admin`, `supervisor` |
+| Yaratish | `admin`, `supervisor`, hamma `seller`, Ustanovka bo'limi brigadiri (2026-11-30, `service.is_creator`) |
+| "📢 Barchaga", guruhni `/ulash` | `admin`, `supervisor` (`logic.MANAGER_ROLES`) |
 | Qabul / rad etish / "Bajarildi" | faol ijrochi (o'zi) |
 | Ishchiga taqsimlash | ijrochi bo'lgan brigadir (faqat o'z brigada(lar)i ishchilariga) |
 | Tekshiruvda qabul / qaytarish | vazifani **yaratgan** odam yoki istalgan `admin` |
@@ -193,7 +194,7 @@ Umumiy qoidalar:
   vazifalari bo'lsa — darhol yetkaziladi (§6.4) va yaratgan odamga "✅ {Ism} botni ochdi, #12 yetib bordi" yoziladi.
 - Deep link: `t.me/<bot>?start=v<task_id>` — oddiy /start kabi ishlaydi (parametr faqat qulaylik uchun).
 
-### 6.2 Vazifa yaratish (faqat `admin`/`supervisor`, shaxsiy chatda)
+### 6.2 Vazifa yaratish (admin, rahbar, sotuvchi, Ustanovka brigadiri — shaxsiy chatda)
 
 **Boshlanishi.** Creator holatsiz (FSM bo'sh) istalgan xabar yuboradi: matn, rasm, video, hujjat, ovoz, video-doira,
 forward, albom. Albom (`media_group_id`) — `logic.ALBUM_WAIT_SEC` (1,5 s) ichida kelgan qismlar bitta vazifaga
@@ -205,6 +206,12 @@ Bundan vazifa yaratamizmi?          [✅ Ha] [✖️ Yo'q]
 
 **1-qadam — nom.** Xabar(lar)da matn yoki caption bo'lsa: nom = `logic.title_from(matn)`, to'liq matn = `description`.
 Matn bo'lmasa (faqat rasm/video): "Vazifani qisqa yozing — nima qilish kerak?" — 3–200 belgi, aks holda qayta so'raladi.
+
+**"📢 Barchaga"** (foydalanuvchi, 2026-11-30; faqat admin/rahbar, ro'yxat boshida): ijrochi qadami yo'q (muddat →
+jarima → tasdiq "Ijrochi: 📢 Barchaga — 25 kishi"). "Yuborish" → har faol xodimga (o'zidan tashqari) ALOHIDA oddiy
+vazifa (`service.everyone`; bo'lim — xodimniki; qabul/rad, isbot, jarima — har biriga alohida). Creator'ga bitta
+yig'ma xabar ("✅ 📢 Barchaga yuborildi: 25 ta vazifa (#30–#54) …" + yetib bormaganlar ro'yxati), umumiy guruhga
+bitta e'lon; har vazifa uchun alohida boshqaruv kartasi/guruh xabari YO'Q (shovqin).
 
 **2-qadam — bo'lim** (foydalanuvchi ro'yxati, 2026-11-30 — `service.PICKER`, shu tartibda, 2 ustun):
 ```

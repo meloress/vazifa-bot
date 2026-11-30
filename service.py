@@ -67,8 +67,22 @@ async def member_ids(session) -> set[int]:
     return set(await session.scalars(select(VazifaMember.employee_id).where(VazifaMember.blocked_at.is_(None))))
 
 
-def is_creator(employee: Employee) -> bool:
-    return employee.role in logic.CREATOR_ROLES
+async def is_creator(session, employee: Employee) -> bool:
+    """Vazifa bera oladimi: admin, rahbar, sotuvchi yoki Ustanovka bo'limi brigadiri (2026-11-30)."""
+    if employee.role in logic.CREATOR_ROLES:
+        return True
+    if employee.role != "brigadier":
+        return False
+    led = select(Brigade.department_id).where(Brigade.brigadier_id == employee.id)
+    return await session.scalar(select(Department.id).where(
+        func.lower(Department.name) == "ustanovka",
+        or_(Department.id == employee.department_id, Department.id.in_(led))).limit(1)) is not None
+
+
+async def everyone(session, except_id: int) -> list[Employee]:
+    """"📢 Barchaga": hamma faol xodim (o'zidan tashqari)."""
+    return list(await session.scalars(select(Employee).where(Employee.is_active.is_(True), Employee.id != except_id)
+                                      .order_by(Employee.full_name, Employee.id)))
 
 
 def can_manage(employee: Employee, task: VazifaTask) -> bool:

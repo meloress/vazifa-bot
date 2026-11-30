@@ -124,11 +124,12 @@ async def me(request):
     async with async_session() as session:
         brigades = await service.led_brigade_ids(session, m.id)
         silent = await service.is_silent(session, m.department_id)
+        creator = await service.is_creator(session, m)
     return web.json_response({
         "id": m.id, "full_name": m.full_name, "role": m.role,
         "sees_all": m.role in logic.VIEWER_ROLES,
         "is_admin": m.role == "admin",
-        "is_creator": m.role in logic.CREATOR_ROLES,
+        "is_creator": creator,
         "is_brigadier": bool(brigades),
         "silent": silent and m.role not in logic.VIEWER_ROLES,
         "bot_username": request.config_dict.get("bot_username", ""),
