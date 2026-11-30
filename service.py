@@ -117,6 +117,45 @@ async def department_employees(session, department_id: int | None) -> list[Emplo
     return list(await session.scalars(q.order_by(Employee.full_name, Employee.id)))
 
 
+# "Kimga?" ro'yxati — foydalanuvchi tartibi (2026-11-30, TZ §6.2): (kalit, tugma, Trello bo'lim nomi)
+PICKER = [("snab", "Snabjenes", "Snabjenes"), ("dast", "Dastavka", "Dastavka"), ("fasad", "Fasad Seh", "Fasad seh"),
+          ("stol", "Stalyarka", "Shpon"), ("raspil", "Raspil", "Raspil Muborak"), ("ustan", "Ustanovka", "Ustanovka"),
+          ("kroy", "Kroychi", "Kroychi"), ("zamer", "Kontrolniy zamer", "Kontrolniy zamer"),
+          ("kraska", "Kraska", "Kraska"), ("sotuv", "Sotuvchi", None), ("dizayn", "Dizayner", "Dizayner"),
+          ("rest", "Bo'limsiz", None)]
+PICKER_LABEL = {k: label for k, label, _ in PICKER}
+FASAD_BOSS_IDS = {166}  # Yusupkhojayev Jamshid — "Fasad Seh" umumiy boshlig'i (employees.id)
+
+
+async def picker(session, key: str) -> tuple[int | None, list[Employee], list[Employee]]:
+    """Tugma bo'yicha (vazifa bo'limi, brigadirlar, qolganlar). Fasad Seh — boshliq + mebel brigadirlari;
+    Stalyarka — Shpon brigadiri; Sotuvchi — role=seller; Bo'limsiz — boshqa tugmalarda chiqmagan hamma.
+    Bo'lim nomi Trello'da topilmasa — bo'sh (admin qo'shgach o'zi chiqadi)."""
+    active = select(Employee).where(Employee.is_active.is_(True)).order_by(Employee.full_name, Employee.id)
+    if key == "rest":
+        shown = set()
+        for k, _, _ in PICKER[:-1]:
+            _, b, o = await picker(session, k)
+            shown |= {e.id for e in b + o}
+        return None, [], [e for e in await session.scalars(active) if e.id not in shown]
+    if key == "sotuv":
+        return None, [], list(await session.scalars(active.where(Employee.role == "seller")))
+    name = next(n for k, _, n in PICKER if k == key)
+    dep = await session.scalar(select(Department.id).where(func.lower(Department.name) == name.lower(),
+                                                           Department.is_hidden.is_(False)).order_by(Department.id).limit(1))
+    if key == "fasad":
+        mebel = (select(Brigade.brigadier_id).join(Department, Department.id == Brigade.department_id)
+                 .where(Department.module == "mebel"))
+        return (dep, list(await session.scalars(active.where(Employee.id.in_(mebel)))),
+                list(await session.scalars(active.where(Employee.id.in_(FASAD_BOSS_IDS)))))
+    if dep is None:
+        return None, [], []
+    brig = await department_brigadiers(session, dep)
+    if key == "stol":
+        return dep, brig, []
+    return dep, brig, [e for e in await department_employees(session, dep) if e.id not in {b.id for b in brig}]
+
+
 async def admins(session) -> list[Employee]:
     return list(await session.scalars(select(Employee).where(
         Employee.role == "admin", Employee.is_active.is_(True), Employee.telegram_id.is_not(None))))

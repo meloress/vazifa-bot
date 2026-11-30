@@ -19,6 +19,7 @@ import db
 import handlers
 import jobs
 import logic
+import service
 from db import Employee, VazifaGroup, VazifaMedia, VazifaTask, async_session
 
 fs, cb, msg, create, travel, q, one = tf.fs, tf.cb, tf.msg, tf.create, tf.travel, tf.q, tf.one
@@ -91,6 +92,29 @@ async def main():
     await sql("INSERT INTO departments (id, name) VALUES (4, 'Ko''p kishilik')")
     await sql("INSERT INTO employees (full_name, phone_number, role, department_id) SELECT 'Ishchi ' || g, "
               "'+99891000' || lpad(g::text, 4, '0'), 'worker', 4 FROM generate_series(1, 10) g")
+    # "Kimga?" ro'yxati uchun (TZ §6.2): mebel — faqat Shpon; Fasad seh, Dastavka; yashirin ikkinchi "Shpon"
+    await sql("UPDATE departments SET module = 'fasad_sex'")
+    await sql("INSERT INTO departments (id, name, module, is_hidden) VALUES (5, 'Fasad seh', 'fasad_sex', false), "
+              "(6, 'Shpon', 'mebel', false), (7, 'Dastavka', 'fasad_sex', false), (8, 'Shpon', 'fasad_sex', true)")
+    await sql("INSERT INTO employees (id, full_name, phone_number, role, department_id) VALUES "
+              "(31, 'Jamshid Boshliq', '+998930000031', 'supervisor', NULL), (32, 'Ilhom Brigadir', '+998930000032', "
+              "'brigadier', 6), (33, 'Shpon Ishchi', '+998930000033', 'worker', 6), (34, 'Atham Fasad', "
+              "'+998930000034', 'worker', 5), (35, 'Rinat Dastavka', '+998930000035', 'worker', 7)")
+    await sql("INSERT INTO brigades (id, name, department_id, brigadier_id) VALUES (2, 'Shpon brigada', 6, 32)")
+    await sql("UPDATE employees SET brigade_id = 2 WHERE id = 33")
+    service.FASAD_BOSS_IDS = {31}
+    async with async_session() as s:
+        got = {k: await service.picker(s, k) for k, _, _ in service.PICKER}
+
+    def ids(k):
+        return [e.id for e in got[k][1]], [e.id for e in got[k][2]]
+    assert ids("fasad") == ([32], [31]) and got["fasad"][0] == 5  # boshliq + mebel brigadiri, ishchi Atham emas
+    assert ids("stol") == ([32], []) and got["stol"][0] == 6  # faqat Shpon brigadiri (yashirin "Shpon" emas)
+    assert ids("dast") == ([], [35]) and ids("raspil") == ([], [8]) and got["raspil"][0] == 2
+    assert ids("kroy") == ([4], [5, 10, 6, 7]), ids("kroy")
+    assert ids("sotuv") == ([], [9]) and got["sotuv"][0] is None
+    assert ids("snab") == ids("dizayn") == ids("ustan") == ([], []) and got["snab"][0] is None
+    assert set(ids("rest")[1]) == {1, 2, 3, 33, 34} | set(range(11, 21)) and got["rest"][0] is None, ids("rest")
     for tg in (100, 101, 102, 103, 104, 105, 107, 108):
         await msg(tg, text="/start")
 
@@ -117,10 +141,10 @@ async def main():
     assert fs.texts(101)[-1].startswith("Nomi 3–200 belgi")
     await msg(101, text="Stanok   moyini  almashtiring")
     assert fs.texts(101)[-1] == "Qaysi bo'lim?"
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:deps")  # bo'limga qaytish
     assert fs.texts(101)[-1] == "Qaysi bo'lim?"
-    await cb(101, "vz:dep:2")
+    await cb(101, "vz:dep:raspil")
     assert fs.last(101).text.startswith("Kimga? (Raspil)")
     await cb(101, "vz:x")
     assert fs.texts(101)[-1] == "Bekor qilindi."
@@ -142,14 +166,14 @@ async def main():
     await msg(999, text="salom")
     assert fs.texts(999)[-1] == handlers.NOT_REGISTERED
 
-    # sahifalash: 10 xodim -> 8 + 2
+    # sahifalash: Bo'limsiz'da 15 kishi -> 8 + 7
     await msg(101, text="Sahifali")
     await cb(101, "vz:new:yes")
-    await cb(101, "vz:dep:4")
+    await cb(101, "vz:dep:rest")
     assert sum(b.startswith("vz:emp:") for b in fs.buttons(101)) == 8 and "vz:pg:1" in fs.buttons(101)
     assert "1/2" in labels(101) and all("⚠️" in x for x in labels(101) if x.startswith("Ishchi"))
     await cb(101, "vz:pg:1")
-    assert sum(b.startswith("vz:emp:") for b in fs.buttons(101)) == 2 and "vz:pg:0" in fs.buttons(101)
+    assert sum(b.startswith("vz:emp:") for b in fs.buttons(101)) == 7 and "vz:pg:0" in fs.buttons(101)
     await cb(101, "vz:noop")
     await cb(101, "vz:emp:5")  # boshqa bo'lim xodimi ham id bo'yicha tanlansa — faqat o'zi (forge emas, oddiy)
     # o'tib ketgan "Bugun 18:00" ko'rinmaydi; eski tugmasi bosilsa — ogohlantirish
@@ -185,9 +209,9 @@ async def main():
     await cb(101, "vz:new:yes")
     assert fs.texts(101)[-1] == "Vazifani qisqa yozing — nima qilish kerak?"  # matnsiz — nom qayta so'raladi
     await msg(101, text="Orqaga sinovi")
-    await cb(101, "vz:dep:2")
+    await cb(101, "vz:dep:raspil")
     await cb(101, "vz:deps")  # ijrochidan -> bo'lim
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:emp:5")
     assert fs.texts(101)[-1] == "Muddat?" and "vz:bk" in fs.buttons(101)
     await cb(101, "vz:bk")  # muddatdan -> ijrochi
@@ -219,6 +243,28 @@ async def main():
     await cb(101, "vz:x")
     await cb(105, f"vz:acc:{tbk.id}")
 
+    # "Kimga?" tugmalari: bo'sh bo'lim; vazifa bo'limi — tugmaniki, Bo'limsiz/Sotuvchi'da — xodimniki
+    await msg(101, text="Snab vazifa")
+    await cb(101, "vz:new:yes")
+    await cb(101, "vz:dep:snab")
+    assert fs.last(101).text == "Kimga? (Snabjenes)" + chr(10) + "Bu bo'limda faol xodim yo'q.", fs.last(101).text
+    await cb(101, "vz:deps")
+    await cb(101, "vz:dep:nimadir")  # eski / soxta kalit
+    await cb(101, "vz:dep:fasad")
+    assert "👷 Brigadir: Ilhom Brigadir ⚠️" in labels(101) and "Jamshid Boshliq ⚠️" in labels(101)
+    assert "Atham Fasad ⚠️" not in labels(101)
+    await cb(101, "vz:x")
+    for key, pick, dep in (("fasad", "vz:emp:31", 5), ("fasad", "vz:brg:32", 5), ("stol", "vz:brg:32", 6),
+                           ("rest", "vz:emp:33", 6), ("rest", "vz:emp:34", 5), ("sotuv", "vz:emp:9", None),
+                           ("rest", "vz:emp:1", None)):
+        t = await one(VazifaTask, await create(101, f"Ro'yxat {key} {pick}", key, pick))
+        assert t.department_id == dep, (key, pick, t.department_id)
+        kind = (await q(select(db.VazifaAssignee.kind).where(db.VazifaAssignee.task_id == t.id)))[0][0]
+        assert kind == ("brigadier" if pick.startswith("vz:brg") else "direct")
+        async with async_session() as s:
+            service.cancel_task(s, await service.lock_task(s, t.id), 2, "test", tf.NOW[0])
+            await s.commit()
+
     # video / hujjat / ovoz — asl xabar aynan nusxalanadi, media turi saqlanadi
     for field, obj, kind in (("video", Video(file_id="v1", file_unique_id="vu1", width=1, height=1, duration=1), "video"),
                              ("document", Document(file_id="d1", file_unique_id="du1"), "document"),
@@ -226,7 +272,7 @@ async def main():
         fs.clear()
         await raw(100, caption=f"{kind} vazifa", **{field: obj})
         await cb(100, "vz:new:yes")
-        await cb(100, "vz:dep:1")
+        await cb(100, "vz:dep:kroy")
         await cb(100, "vz:emp:5")
         await cb(100, "vz:dl:0")
         await cb(100, "vz:ok")
@@ -237,7 +283,7 @@ async def main():
         assert (await one(VazifaTask, t)).title == f"{kind} vazifa"
 
     # ---- B. Rad etish oynasi tugagan -----------------------------------------------------------
-    tb = await create(101, "Oyna tugadi", 1, "vz:emp:6")
+    tb = await create(101, "Oyna tugadi", "kroy", "vz:emp:6")
     travel(minutes=61)
     fs.clear()
     await cb(105, f"vz:ref:{tb}")
@@ -248,7 +294,7 @@ async def main():
 
     # ---- C. To'g'ridan rad -> creator qaror -> boshqaga; rad etilgan vaqt ball emas -------------
     fs.clear()
-    tc = await create(101, "Rad va boshqaga", 1, "vz:emp:5", preset=0)
+    tc = await create(101, "Rad va boshqaga", "kroy", "vz:emp:5", preset=0)
     await cb(104, f"vz:ref:{tc}")
     await msg(104, text="ab")
     assert fs.texts(104)[-1].startswith("Sababini matn bilan yozing (3–500")
@@ -263,7 +309,7 @@ async def main():
     dl = (await one(VazifaTask, tc)).deadline
     await cb(101, f"vz:re:{tc}")
     assert fs.texts(101)[-1] == f"#{tc} — kimga beramiz? Qaysi bo'lim?"
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:emp:6")
     await tf.settle()
     assert await status(tc) == "sent" and (await one(VazifaTask, tc)).deadline == dl  # muddat o'zgarmaydi
@@ -275,15 +321,15 @@ async def main():
     assert await kpi_for(5, tc) == []
 
     # ---- D. Qabul qilingandan keyin boshqaga; o'sha odamning o'ziga — yo'q -----------------------
-    td = await create(101, "Qabuldan keyin boshqaga", 1, "vz:emp:5")
+    td = await create(101, "Qabuldan keyin boshqaga", "kroy", "vz:emp:5")
     await cb(104, f"vz:acc:{td}")
     await cb(101, f"vz:re:{td}")
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:emp:5")
     assert fs.last(101).text == f"Ali Valiyev allaqachon #{td} ijrochisi."
     fs.clear()
     await cb(101, f"vz:re:{td}")
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:emp:6")
     await tf.settle()
     assert has(104, f"#{td} boshqa xodimga berildi — endi sizda emas.") == 1 and await status(td) == "sent"
@@ -291,19 +337,19 @@ async def main():
     await cb(104, f"vz:done:{td}")
     assert answers()[-1] == (NO, True)
     await cb(101, f"vz:re:{td}")  # brigadirga ham berish mumkin -> unda [Ishchiga berish]
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:brg:4")
     await tf.settle()
     assert f"vz:dlg:{td}" in fs.buttons(103) and has(105, f"#{td} boshqa xodimga berildi")
 
     # ---- E. Ruxsatlar ---------------------------------------------------------------------------
-    te = await create(101, "Ruxsat sinovi", 1, "vz:emp:6")
+    te = await create(101, "Ruxsat sinovi", "kroy", "vz:emp:6")
     for tg, data in ((105, "cn"), (105, "chd"), (105, "re"), (105, "ap"), (102, "cn"), (103, "chd"), (104, "acc"),
                      (104, "ref"), (104, "done"), (104, "dlg"), (999, "acc")):
         fs.clear()
         await cb(tg, f"vz:{data}:{te}")
         assert answers()[-1] == (NO, True), (tg, data, answers())
-    ta = await create(100, "Admin vazifasi", 1, "vz:emp:6")
+    ta = await create(100, "Admin vazifasi", "kroy", "vz:emp:6")
     fs.clear()
     await cb(101, f"vz:cn:{ta}")  # rahbar — admin bergan vazifani boshqarolmaydi
     assert answers()[-1] == (NO, True)
@@ -316,7 +362,7 @@ async def main():
     await cb(105, f"vz:acc:{ta}")
 
     # ---- F. Ogohlantirish (muddatga 1 soat) — bir marta, muddat o'zgarsa yana -------------------
-    tw = await create(101, "Ogohlantirish", 1, "vz:emp:6", preset=0)  # +2 soat
+    tw = await create(101, "Ogohlantirish", "kroy", "vz:emp:6", preset=0)  # +2 soat
     travel(minutes=59)
     fs.clear()
     await tick()
@@ -342,12 +388,12 @@ async def main():
     await msg(101, text="/ulash")
     assert fs.texts(101)[-1].startswith("/ulash bo'lim guruhida")
     fs.clear()
-    tg_ = await create(101, "Guruh sinovi", 1, "vz:emp:6", preset=0)
+    tg_ = await create(101, "Guruh sinovi", "kroy", "vz:emp:6", preset=0)
     assert has(-600, f"🆕 #{tg_} Guruh sinovi → Vali Sardorov") == 1 and not has(-601, f"#{tg_} ")
     n600 = len(fs.texts(-600))
     await msg(101, text="oddiy gap", chat_type="group", chat_id=-600)  # guruhda vazifa ochilmaydi
     assert len(fs.texts(-600)) == n600
-    to = await create(100, "Ofis ishi", 0, "vz:emp:9")
+    to = await create(100, "Ofis ishi", "sotuv", "vz:emp:9")
     assert has(-601, f"🆕 #{to} Ofis ishi") == 1 and not has(-600, f"#{to} ")
     await raw(101, chat_id=-600, chat_type="group", migrate_to_chat_id=-100600)
     assert (await q(select(VazifaGroup.chat_id).where(VazifaGroup.department_id == 1)))[0][0] == -100600
@@ -369,7 +415,7 @@ async def main():
     assert answers()[-1] == ("Bu vazifa allaqachon yopilgan.", True)
 
     # ---- H. Isbot: /bekor, video, albom; qaytarish rasm bilan; eslatma takrori; admin qabuli -----
-    th = await create(101, "Video isbot", 1, "vz:emp:5")
+    th = await create(101, "Video isbot", "kroy", "vz:emp:5")
     await cb(104, f"vz:done:{th}")
     await msg(104, text="/bekor")
     assert fs.texts(104)[-1] == "Bekor qilindi." and await status(th) == "sent"
@@ -378,7 +424,7 @@ async def main():
     await cb(104, f"vz:done:{th}")
     await raw(104, video=Video(file_id="pv", file_unique_id="pvu", width=1, height=1, duration=1))
     assert await status(th) == "review" and [m.file_type for m in await media(th, "proof")] == ["video"]
-    tal = await create(101, "Albom isbot", 1, "vz:emp:5")
+    tal = await create(101, "Albom isbot", "kroy", "vz:emp:5")
     await cb(104, f"vz:done:{tal}")
     fs.clear()
     await asyncio.gather(msg(104, photo=True, media_group_id="p1"), msg(104, photo=True, media_group_id="p1"))
@@ -404,7 +450,7 @@ async def main():
     assert await status(th) == "done"
 
     # ---- I. Ijrochi keyin botni bloklasa — creator'ga BIR marta; picker'da ⚠️ ------------------------
-    ti = await create(101, "Bloklash", 1, "vz:emp:6", preset=0)
+    ti = await create(101, "Bloklash", "kroy", "vz:emp:6", preset=0)
     tf.BLOCKED.add(105)
     travel(hours=2, minutes=5)
     fs.clear()
@@ -415,14 +461,14 @@ async def main():
     assert has(101, f"(#{ti})") == 1
     await msg(101, text="Kimga?")
     await cb(101, "vz:new:yes")
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     assert "Vali Sardorov ⚠️" in labels(101)
     await cb(101, "vz:x")
     tf.BLOCKED.discard(105)
     await msg(105, text="/start")  # qayta ochdi
     await msg(101, text="Kimga?")
     await cb(101, "vz:new:yes")
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     assert "Vali Sardorov" in labels(101) and "Vali Sardorov ⚠️" not in labels(101)
     await cb(101, "vz:x")
 
@@ -435,7 +481,7 @@ async def main():
     assert fs.texts(999)[-1] == handlers.NOT_REGISTERED
 
     # ---- K. Bekor qilish — yozilgan ball qoladi (S9), ijrochiga jami aytiladi -----------------------
-    tk = await create(101, "Bekor va ball", 1, "vz:emp:5", preset=0)
+    tk = await create(101, "Bekor va ball", "kroy", "vz:emp:5", preset=0)
     travel(hours=5)
     await tick()
     assert await kpi_for(5, tk) == [exp(3)]
@@ -451,7 +497,7 @@ async def main():
     assert await kpi_for(5, tk) == [exp(3)]  # bekor qilingandan keyin o'smaydi, o'chmaydi
 
     # ---- L. Brigadir: ishchi rad etsa — boshqa ishchiga; begona ishchi tanlanmaydi -------------------
-    tl = await create(101, "Brigada ishi", 1, "vz:brg:4")
+    tl = await create(101, "Brigada ishi", "kroy", "vz:brg:4")
     await cb(103, f"vz:dlg:{tl}")
     await cb(103, "vz:dw:5")
     await cb(103, "vz:dok")
@@ -465,7 +511,7 @@ async def main():
     await cb(103, "vz:dok")
     await tf.settle()
     assert await status(tl) == "sent" and has(105, f"🆕 <b>Vazifa #{tl}</b>") == 1
-    tl2 = await create(101, "Begona ishchi", 1, "vz:brg:4")
+    tl2 = await create(101, "Begona ishchi", "kroy", "vz:brg:4")
     await cb(103, f"vz:dlg:{tl2}")
     await cb(103, "vz:dw:8")  # boshqa bo'lim ishchisi (soxta tugma)
     await cb(103, "vz:dok")
@@ -478,7 +524,7 @@ async def main():
     # ---- M. Sozlamalar: rad etish oynasi 0, ogohlantirish 0, takror 0 -------------------------------
     await sql("UPDATE vazifa_settings SET refuse_window_min = 0, warn_before_min = 0, overdue_repeat_hours = 0")
     fs.clear()
-    tm = await create(101, "Oynasiz", 1, "vz:emp:6", preset=0)
+    tm = await create(101, "Oynasiz", "kroy", "vz:emp:6", preset=0)
     card = fs.last(105)
     assert "Rad etish mumkin" not in card.text and f"vz:ref:{tm}" not in fs.buttons(105), card.text
     await cb(105, f"vz:ref:{tm}")

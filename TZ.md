@@ -206,27 +206,39 @@ Bundan vazifa yaratamizmi?          [✅ Ha] [✖️ Yo'q]
 **1-qadam — nom.** Xabar(lar)da matn yoki caption bo'lsa: nom = `logic.title_from(matn)`, to'liq matn = `description`.
 Matn bo'lmasa (faqat rasm/video): "Vazifani qisqa yozing — nima qilish kerak?" — 3–200 belgi, aks holda qayta so'raladi.
 
-**2-qadam — bo'lim.**
+**2-qadam — bo'lim** (foydalanuvchi ro'yxati, 2026-11-30 — `service.PICKER`, shu tartibda, 2 ustun):
 ```
 Qaysi bo'lim?
-[Kroychi] [Korpus]
-[Fasad seh] [Sklat]
-…
-[🏢 Bo'limsiz (ofis)]
-[✖️ Bekor]
+[Snabjenes] [Dastavka]
+[Fasad Seh] [Stalyarka]
+[Raspil] [Ustanovka]
+[Kroychi] [Kontrolniy zamer]
+[Kraska] [Sotuvchi]
+[Dizayner] [Bo'limsiz]
+[⬅️ Orqaga] [✖️ Bekor]
 ```
-Ro'yxat: `departments.is_hidden = false` (qaysi modullar — §13 S6), nom bo'yicha tartiblangan, 2 ustun.
+Kim chiqadi (`service.picker`; bo'lim Trello'dagi nomi bo'yicha, yashirinlari emas):
+| Tugma | Odamlar | Vazifa bo'limi |
+|---|---|---|
+| Snabjenes, Dastavka, Raspil (= "Raspil Muborak"), Ustanovka, Kroychi, Kontrolniy zamer, Kraska, Dizayner | shu bo'lim brigadir(lar)i + faol xodimlari | shu bo'lim |
+| Fasad Seh | faqat umumiy boshliq Yusupkhojayev Jamshid (`FASAD_BOSS_IDS`) + `module="mebel"` bo'limlari brigadirlari (Elyor, Ilhom) | "Fasad seh" |
+| Stalyarka | faqat "Shpon" bo'limi brigadiri (Abrayev Ilhom) | "Shpon" |
+| Sotuvchi | `role="seller"` | xodimniki (NULL) |
+| Bo'limsiz | yuqoridagi tugmalarda chiqmagan har bir faol xodim | xodimniki |
+
+Trello'da bo'lim hali yo'q bo'lsa (Snabjenes, Dizayner) tugma baribir turadi — "Bu bo'limda faol xodim yo'q";
+admin shu NOMDA bo'lim qo'shsa, xodimlari o'zi chiqadi. Ro'yxatda yo'q bo'limlar (Korpus, Laminoks, Sklat, Shkurka,
+Shpon ishchilari …) — "Bo'limsiz" da.
 
 **3-qadam — ijrochi.**
 ```
 Kimga? (Kroychi)
-[👷 Brigadir: Abdulloh]          ← bo'limda brigadir bo'lsa (har biri alohida qator)
-[Ali Valiyev] [Sardor ⚠️]        ← bo'limning faol xodimlari; ⚠️ — botni hali ochmagan
+[👷 Brigadir: Abdulloh]          ← brigadir(lar) — har biri alohida qator
+[Ali Valiyev] [Sardor ⚠️]        ← qolganlar; ⚠️ — botni hali ochmagan
 [◀️] [1/3] [▶️]                  ← 8 tadan sahifa
 [⬅️ Bo'limga qaytish] [✖️ Bekor]
 ```
-"Bo'limsiz" tanlansa — `department_id IS NULL` faol xodimlar. Bitta odam tanlanadi (brigadir tanlasa `kind="brigadier"`,
-aks holda `kind="direct"`).
+Bitta odam tanlanadi (brigadir tanlasa `kind="brigadier"`, aks holda `kind="direct"`).
 
 **4-qadam — muddat** (§6.3).
 

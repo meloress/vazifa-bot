@@ -70,7 +70,7 @@ CREATE TABLE app_settings (id serial PRIMARY KEY, default_penalty_multiplier flo
   brigade_share_ratio float NOT NULL DEFAULT 0.5, created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO departments (id, name, silent_penalty, is_hidden) VALUES
-  (1, 'Kroychi', false, false), (2, 'Raspil', true, false), (3, 'Yashirin', false, true);
+  (1, 'Kroychi', false, false), (2, 'Raspil Muborak', true, false), (3, 'Yashirin', false, true);
 INSERT INTO brigades (id, name, department_id) VALUES (1, 'Kroychi brigada', 1);
 INSERT INTO employees (id, telegram_id, full_name, phone_number, role, department_id, brigade_id) VALUES
   (1, 100, 'Admin Adminov', '+998900000100', 'admin', NULL, NULL),
@@ -247,8 +247,8 @@ async def main():
     await msg(101, photo=True, caption="Eshik qiyshiq — tuzatish\nChap eshik 2 sm pastda")
     await cb(101, "vz:new:yes")
     deps = fs.buttons(101)
-    assert "vz:dep:1" in deps and "vz:dep:2" in deps and "vz:dep:3" not in deps and "vz:dep:0" in deps, deps
-    await cb(101, "vz:dep:1")
+    assert deps == [f"vz:dep:{k}" for k, _, _ in service.PICKER] + ["vz:bk", "vz:x"], deps  # TZ §6.2 ro'yxati
+    await cb(101, "vz:dep:kroy")
     picker = fs.last(101)
     assert "Kimga? (Kroychi)" in picker.text and "⚠️" in picker.text
     labels = [b.text for row in picker.reply_markup.inline_keyboard for b in row]
@@ -350,7 +350,7 @@ async def main():
 
     # ---- 2. Brigadirga -> ishchilarga taqsimlash -> rad -> "o'zim bajaraman" -> muddat -> bekor ----------
     fs.clear()
-    t2 = await create(101, "Polni yuving", 1, "vz:brg:4", preset=1)
+    t2 = await create(101, "Polni yuving", "kroy", "vz:brg:4", preset=1)
     assert fs.buttons(103)[:3] == [f"vz:acc:{t2}", f"vz:ref:{t2}", f"vz:dlg:{t2}"]
     assert not [c for c in fs.calls if isinstance(c, CopyMessages)]  # faqat matn — nusxa kerak emas
     await cb(104, f"vz:dlg:{t2}")  # ishchi taqsimlay olmaydi
@@ -402,7 +402,7 @@ async def main():
     fs.clear()
     await msg(101, text="Stanokni tozalang")
     await cb(101, "vz:new:yes")
-    await cb(101, "vz:dep:1")
+    await cb(101, "vz:dep:kroy")
     await cb(101, "vz:emp:7")
     await cb(101, "vz:dl:0")
     assert "botni hali ochmagan" in fs.last(101).text
@@ -420,14 +420,14 @@ async def main():
 
     # ---- 4. Bloklagan ijrochi --------------------------------------------------------------------
     fs.clear()
-    t4 = await create(101, "Qodirga vazifa", 1, "vz:emp:10")
+    t4 = await create(101, "Qodirga vazifa", "kroy", "vz:emp:10")
     assert any(f"#{t4} yetib bormadi" in t for t in fs.texts(101))
 
     # ---- 5. Ofis xodimi (S7), muddat uzaytirilsa ball kamayadi (S8), oylik kuni qaytadi -------------
     async with async_session() as s:
         await s.execute(text("UPDATE app_settings SET balls_per_day_shift = 1"))
         await s.commit()
-    t5 = await create(100, "Hisobot tayyorlang", 0, "vz:emp:9")
+    t5 = await create(100, "Hisobot tayyorlang", "sotuv", "vz:emp:9")
     travel(hours=32, minutes=1)  # muddatdan 30 soat 1 daqiqa — boshlangan 31 soat
     await jobs.tick(bot)
     assert await kpi(9) == [(-1.29, f"Vazifa: #{t5} «Hisobot tayyorlang» — muddatdan 31 soat kech")], await kpi(9)
@@ -457,7 +457,7 @@ async def main():
 
     # ---- 7. Silent bo'lim (raspil): ball yoziladi, lekin xodimga aytilmaydi; oy almashishi -------------
     fs.clear()
-    t6 = await create(101, "Raspil xatosi", 2, "vz:emp:8")
+    t6 = await create(101, "Raspil xatosi", "raspil", "vz:emp:8")
     travel(hours=7)  # 5 soat kech
     await jobs.tick(bot)
     over = [t for t in fs.texts(107) if "muddati o'tdi" in t]
@@ -492,7 +492,7 @@ async def main():
     assert (await q(select(VazifaGroup.department_id).where(VazifaGroup.chat_id == -500)))[0][0] == 1
     assert "«Kroychi» bo'limiga ulandi" in fs.texts(-500)[-1]
     await cb(101, "vz:gl:0", chat_type="group", chat_id=-501)
-    t7 = await create(101, "Guruhli vazifa", 1, "vz:emp:6")
+    t7 = await create(101, "Guruhli vazifa", "kroy", "vz:emp:6")
     assert any(t.startswith(f"🆕 #{t7} Guruhli vazifa → Vali Sardorov") for t in fs.texts(-500)), fs.texts(-500)
     assert not any(f"#{t7}" in t for t in fs.texts(-501))  # bo'lim vazifasi umumiy guruhga emas
     fs.clear()
@@ -521,7 +521,7 @@ async def main():
                          msg(100, photo=True, media_group_id="g1"))
     assert fs.texts(100).count("Bundan vazifa yaratamizmi?") == 1
     await cb(100, "vz:new:yes")
-    await cb(100, "vz:dep:1")
+    await cb(100, "vz:dep:kroy")
     await cb(100, "vz:emp:5")
     await cb(100, "vz:dl:0")
     await cb(100, "vz:ok")
@@ -549,7 +549,7 @@ async def main():
     assert "Men bergan ochiq vazifalar" in out and f"#{t7} Guruhli vazifa" in out, out
 
     # ---- 11b. O'ziga vazifa: muddat o'tganda BITTA xabar (TZ §3) ----------------------------------
-    t9 = await create(100, "O'zimga eslatma", 0, "vz:emp:1")
+    t9 = await create(100, "O'zimga eslatma", "rest", "vz:emp:1")
     await cb(100, f"vz:acc:{t9}")
     travel(hours=3)
     fs.clear()

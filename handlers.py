@@ -77,7 +77,7 @@ class Delegate(StatesGroup):
 
 
 # Callback data prefikslari (64 bayt chegarasi — faqat id va qisqa kalitlar):
-#   vz:new:yes|no   vz:dep:<id|0>   vz:deps   vz:emp:<id>   vz:brg:<id>   vz:pg:<sahifa>   vz:noop
+#   vz:new:yes|no   vz:dep:<kalit> vz:deps   vz:emp:<id>   vz:brg:<id>   vz:pg:<sahifa>   vz:noop
 #   vz:dl:<preset_index|m>   vz:ok   vz:x   vz:bk (bir qadam orqaga)                                 (yaratish / boshqaga / muddat)
 #   vz:acc:<task>  vz:ref:<task>  vz:done:<task>                          (ijrochi)
 #   vz:dlg:<task>  vz:dw:<xodim>  vz:dok  vz:self:<task>                  (brigadir)
@@ -372,12 +372,9 @@ async def on_title(message: Message, state: FSMContext) -> None:
 
 async def _ask_department(target, state: FSMContext) -> None:
     await state.set_state(NewTask.department)
-    async with async_session() as session:
-        deps = await service.departments(session)
-    rows = _pairs([_b(d.name, f"vz:dep:{d.id}") for d in deps])
+    rows = _pairs([_b(label, f"vz:dep:{key}") for key, label, _ in service.PICKER])
     data = await state.get_data()
-    rows += [[_b("🏢 Bo'limsiz (ofis)", "vz:dep:0")],
-             ([_b(BACK, "vz:bk")] if data.get("mode") == "new" else []) + [_b("✖️ Bekor", "vz:x")]]
+    rows += [([_b(BACK, "vz:bk")] if data.get("mode") == "new" else []) + [_b("✖️ Bekor", "vz:x")]]
     text = f"#{data['task_id']} — kimga beramiz? Qaysi bo'lim?" if data.get("mode") == "re" else "Qaysi bo'lim?"
     if isinstance(target, CallbackQuery):
         await _edit(target, text, _kb(rows))
@@ -430,27 +427,25 @@ async def on_back_to_deps(callback: CallbackQuery, state: FSMContext) -> None:
 
 @private.callback_query(F.data.startswith("vz:dep:"))
 async def on_department(callback: CallbackQuery, state: FSMContext) -> None:
-    if await state.get_state() != NewTask.department.state:
+    key = callback.data.split(":", 2)[2]
+    if await state.get_state() != NewTask.department.state or key not in service.PICKER_LABEL:
         await callback.answer(STALE)
         await _drop_markup(callback)
         return
-    await state.update_data(dep=_tid(callback), page=0)
+    await state.update_data(dep=key, page=0)
     await state.set_state(NewTask.assignee)
     await callback.answer()
     await _show_assignees(callback, state)
 
 
 async def _show_assignees(callback: CallbackQuery, state: FSMContext) -> None:
-    """Brigadir(lar) alohida qatorda, keyin bo'lim xodimlari 8 tadan; ⚠️ — botni ochmagan."""
+    """Brigadir(lar) alohida qatorda, keyin qolganlar 8 tadan; ⚠️ — botni ochmagan (ro'yxat — service.picker)."""
     data = await state.get_data()
-    dep = data["dep"] or None
     async with async_session() as session:
-        brigadiers = await service.department_brigadiers(session, dep) if dep else []
-        emps = await service.department_employees(session, dep)
+        dep_id, brigadiers, emps = await service.picker(session, data["dep"])
         members = await service.member_ids(session)
-        dep_name = await service.department_name(session, dep)
-    b_ids = {b.id for b in brigadiers}
-    emps = [e for e in emps if e.id not in b_ids]
+    await state.update_data(dep_id=dep_id)
+    dep_name = service.PICKER_LABEL[data["dep"]]
 
     def label(e: Employee) -> str:
         return e.full_name + ("" if e.id in members and e.telegram_id else " ⚠️")
@@ -566,7 +561,7 @@ async def _show_confirm(target, state: FSMContext) -> None:
     async with async_session() as session:
         emp = await session.get(Employee, data["assignee_id"])
         members = await service.member_ids(session)
-        dep_name = await service.department_name(session, data["dep"] or None)
+        dep_name = service.PICKER_LABEL[data["dep"]]
     lines = ["📋 <b>Yangi vazifa</b>", f"Nomi: {escape(data['title'])}", f"Bo'lim: {escape(dep_name)}",
              f"Ijrochi: {escape(emp.full_name)}" + (" (brigadir)" if data["kind"] == "brigadier" else ""),
              f"Muddat: {fmt_dt(deadline)} ({fmt_left(deadline, service.utcnow())})"]
@@ -599,7 +594,7 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
             await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q yoki xodim faol emas.")
             return
         task, row = await service.create_task(
-            session, creator, data["dep"] or None, data["title"], data.get("text") or None, deadline,
+            session, creator, data.get("dep_id") or target.department_id, data["title"], data.get("text") or None, deadline,
             data["chat_id"], data["message_ids"], data["media"], target.id, data["kind"])
         await session.commit()
         task_id, row_id, name = task.id, row.id, target.full_name
