@@ -161,6 +161,36 @@ async def _group_send(bot: Bot, department_id: int | None, text: str) -> None:
         logger.exception("guruh xabari yuborilmadi (bo'lim %s)", department_id)
 
 
+def tname(task: VazifaTask) -> str:
+    """Topic xabarlarida: "#12 «Eshik qiyshiq»" — bir topic'da ko'p vazifa bo'ladi."""
+    return f"#{task.id} «{escape(task.title)}»"
+
+
+def notify_topic(bot: Bot, creator_id: int, text: str, copy: tuple[int, list[int]] | None = None) -> None:
+    """Vazifa bergan odamning topic'iga (service.CREATOR_TOPICS) — fonda, guruh navbatida (tartib saqlanadi).
+    copy — (chat, [xabar]) — matndan keyin aynan nusxalanadigan rasm/video/ovoz."""
+    where = service.CREATOR_TOPICS.get(creator_id)
+    if where:
+        background(_topic_send(bot, where[0], where[1], text, copy))
+
+
+async def _topic_send(bot: Bot, chat_id: int, thread_id: int, text: str, copy) -> None:
+    async with _group_lock:
+        for attempt in (1, 2):
+            try:
+                await bot.send_message(chat_id, text, parse_mode="HTML", message_thread_id=thread_id)
+                if copy and copy[1]:
+                    await bot.copy_messages(chat_id=chat_id, from_chat_id=copy[0], message_ids=sorted(copy[1]),
+                                            message_thread_id=thread_id)
+                break
+            except TelegramRetryAfter as exc:
+                await asyncio.sleep(exc.retry_after + 1)
+            except (TelegramBadRequest, TelegramForbiddenError) as exc:
+                logger.warning("topic %s/%s ga yozib bo'lmadi: %s", chat_id, thread_id, exc)
+                break
+        await asyncio.sleep(GROUP_GAP)
+
+
 async def send_group_text(bot: Bot, chat_id: int, text: str) -> None:
     """Guruh limiti uchun bitta navbat: har xabardan keyin GROUP_GAP. Guruh supergroup'ga
     aylangan bo'lsa — yangi chat_id ga yozib, bazani yangilaydi."""
@@ -387,6 +417,7 @@ class _Out:
         self.edits: list[tuple[int, int, InlineKeyboardMarkup | None]] = []
         self.groups: list[tuple[int | None, str]] = []
         self.cards: list[tuple[int, int, str, InlineKeyboardMarkup, tuple]] = []  # (qator, chat, matn, tugma, meta)
+        self.topics: list[tuple[int, str]] = []  # (creator, matn) — notify_topic
 
 
 async def _locked_tasks(session, *where) -> list[VazifaTask]:
@@ -455,6 +486,7 @@ async def _phase_auto_accept(session, s, now, out: _Out) -> None:
         if service.accept(session, task, row, auto=True, now=now):
             emp = await session.get(Employee, row.employee_id)
             out.edits.append((emp.telegram_id, row.card_message_id, assignee_kb(task.id, row.kind, True, False)))
+            out.topics.append((task.creator_id, f"✅ {tname(task)} avtomatik qabul qilindi — {escape(emp.full_name)}"))
             if emp.telegram_id and s.refuse_window_min > 0:  # 0 — darhol qabul, ogohlantirish ham bo'lmagan
                 out.msgs.append((emp.telegram_id, f"✅ #{task.id} avtomatik qabul qilindi. Bajargach — «📷 Bajarildi».",
                                  {}, (task.id, emp.id)))
@@ -507,6 +539,7 @@ async def _phase_overdue(session, s, now, out: _Out) -> None:
                 out.msgs.append((creator.telegram_id, f"🔴 #{task.id} muddati o'tdi — {escape(names or '—')}",
                                  {"reply_markup": controls_kb(task)}, None))
             out.groups.append((task.department_id, f"🔴 #{task.id} kechikmoqda — {escape(names or '—')}"))
+            out.topics.append((task.creator_id, f"🔴 {tname(task)} muddati o'tdi — {escape(names or '—')}"))
         elif s.overdue_repeat_hours > 0 and now - task.last_overdue_notice_at >= timedelta(hours=s.overdue_repeat_hours):
             task.last_overdue_notice_at = now
             scores = await service.penalty_sums(session, [task.id])
@@ -565,6 +598,7 @@ async def tick(bot: Bot) -> None:
             out.edits += part.edits
             out.groups += part.groups
             out.cards += part.cards
+            out.topics += part.topics
         await session.commit()
     await flush(bot, out)
 
@@ -587,6 +621,8 @@ async def flush(bot: Bot, out: _Out) -> None:
             blocked.append(meta)
     for dep, text in out.groups:
         notify_group(bot, dep, text)
+    for creator_id, text in out.topics:
+        notify_topic(bot, creator_id, text)
     if blocked:
         await report_blocked(bot, blocked)
     await alert_rules(bot)

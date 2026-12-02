@@ -743,6 +743,75 @@ async def main():
             service.cancel_task(s, await service.lock_task(s, t.id), 2, "test", tf.NOW[0])
             await s.commit()
 
+    # ---- R. Sotuvchi topic'i (2026-12-02): bergan vazifasining butun yo'li, rasmlari bilan ----------
+    service.CREATOR_TOPICS = {9: (-800, 55)}  # Sotuvchi Zarina -> guruh -800, topic 55
+
+    def topic():
+        return [m for m in fs.calls if type(m).__name__ in ("SendMessage", "CopyMessages") and m.chat_id == -800]
+
+    def ttexts():
+        return [m.text for m in topic() if type(m).__name__ == "SendMessage"]
+
+    fs.clear()
+    tr = await create(108, "Mijoz eshigi\nOshxona eshigi chiqib ketgan", "kroy", "vz:emp:5", photo=True,
+                      ball=2, amount=1, old=False)
+    await tf.settle()
+    assert all(m.message_thread_id == 55 for m in topic()) and topic(), topic()
+    first = ttexts()[0]
+    assert first.startswith(f"🆕 <b>Vazifa #{tr}</b> · Kroychi") and "Ijrochi: Ali Valiyev" in first, first
+    assert "Oshxona eshigi chiqib ketgan" in first and "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in first
+    assert [type(m).__name__ for m in topic()] == ["SendMessage", "CopyMessages"]  # asl rasm ham
+    name = f"#{tr} «Mijoz eshigi»"
+    await cb(104, f"vz:acc:{tr}")
+    await cb(104, f"vz:done:{tr}")
+    await msg(104, photo=True)
+    await cb(108, f"vz:back:{tr}")
+    await msg(108, text="Rangi boshqa")
+    await cb(104, f"vz:done:{tr}")
+    await msg(104, photo=True)
+    await cb(108, f"vz:ap:{tr}")
+    await tf.settle()
+    assert ttexts()[1:] == [f"✅ {name} qabul qildi — Ali Valiyev",
+                            f"📷 {name} bajarildi — Ali Valiyev · o'z vaqtida",
+                            f"↩️ {name} qaytarildi. Sabab: Rangi boshqa",
+                            f"📷 {name} bajarildi — Ali Valiyev · o'z vaqtida",
+                            f"✅ {name} yopildi — Ali Valiyev (o'z vaqtida)"], ttexts()
+    assert sum(type(m).__name__ == "CopyMessages" for m in topic()) == 3  # asl rasm + 2 isbot
+
+    fs.clear()
+    tr2 = await create(108, "Ikkinchi", "kroy", "vz:emp:5", preset=0, old=False)
+    await cb(104, f"vz:ref:{tr2}")
+    await msg(104, text="Bu Kroychi ishi emas")
+    await cb(108, f"vz:re:{tr2}")
+    await cb(108, "vz:dep:kroy")
+    await cb(108, "vz:emp:6")
+    await cb(108, f"vz:chd:{tr2}")
+    await cb(108, "vz:dl:1")  # +4 soat
+    travel(minutes=190)
+    await tick()  # avtomatik qabul
+    travel(hours=1)
+    await tick()  # muddat o'tdi
+    await cb(108, f"vz:cn:{tr2}")
+    await msg(108, text="Mijoz bekor qildi")
+    await tf.settle()
+    n2 = f"#{tr2} «Ikkinchi»"
+    assert ttexts()[1:] == [f"❌ {n2} rad etdi — Ali Valiyev\nSabab: Bu Kroychi ishi emas",
+                            f"🔁 {n2} endi — Vali Sardorov",
+                            f"⏱ {n2} muddati o'zgardi: {logic.fmt_dt((await one(VazifaTask, tr2)).deadline)}",
+                            f"✅ {n2} avtomatik qabul qilindi — Vali Sardorov",
+                            f"🔴 {n2} muddati o'tdi — Vali Sardorov",
+                            f"✖️ {n2} bekor qilindi. Sabab: Mijoz bekor qildi"], ttexts()
+    assert ttexts()[0].startswith(f"🆕 <b>Vazifa #{tr2}</b>") and not any(
+        type(m).__name__ == "CopyMessages" for m in topic())  # matnli vazifa — nusxa yo'q
+    fs.clear()
+    t_other = await create(101, "Rahbardan", "kroy", "vz:emp:6", old=False)  # topic'i yo'q odam — hech narsa
+    await tf.settle()
+    assert topic() == []
+    async with async_session() as s:
+        service.cancel_task(s, await service.lock_task(s, t_other), 2, "test", tf.NOW[0])
+        await s.commit()
+    service.CREATOR_TOPICS = {}
+
     # ---- O. Mini App: sahifa, statik, ruxsatlar -----------------------------------------------------
     import webapp
     from aiohttp.test_utils import TestClient, TestServer

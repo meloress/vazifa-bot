@@ -139,6 +139,11 @@ PICKER = [("snab", "Snabjenes", "Snabjenes"), ("dast", "Dastavka", "Dastavka"), 
           ("rest", "Bo'limsiz", None)]
 PICKER_LABEL = {k: label for k, label, _ in PICKER}
 FASAD_BOSS_IDS = {166}  # Yusupkhojayev Jamshid — "Fasad Seh" umumiy boshlig'i (employees.id)
+# Sotuvchi bergan vazifaning butun yo'li — uning guruh topic'iga (foydalanuvchi, 2026-12-02):
+# employees.id -> (chat_id, message_thread_id). Bot shu guruhda bo'lishi shart.
+CREATOR_TOPICS = {171: (-1002543807233, 22909),   # Jasur
+                  173: (-1002543807233, 22930),   # Abdurahim Qodirov
+                  172: (-1002543807233, 22927)}   # Husniddin Latipov
 
 
 async def picker(session, key: str) -> tuple[int | None, list[Employee], list[Employee]]:

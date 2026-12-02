@@ -685,9 +685,19 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
         await session.commit()
         task_id, row_id, name = task.id, row.id, target.full_name
     logger.info("vazifa #%s yaratildi: %s -> %s", task_id, creator.id, target.id)
-    await jobs.deliver(callback.bot, row_id)
+    delivered = await jobs.deliver(callback.bot, row_id)
     async with async_session() as session:
         task = await session.get(VazifaTask, task_id)
+        dep_name = await service.department_name(session, task.department_id)
+    desc = (task.description or "").strip()
+    jobs.notify_topic(callback.bot, task.creator_id, "\n".join(
+        [f"🆕 <b>Vazifa #{task_id}</b> · {escape(dep_name)}", f"<b>{escape(task.title)}</b>"]
+        + ([escape(desc[:2000])] if desc and desc != task.title.strip() else [])
+        + [f"Ijrochi: {escape(name)}" + (" (brigadir)" if data["kind"] == "brigadier" else ""),
+           f"Muddat: {fmt_dt(deadline)}",
+           f"Jarima (muddat o'tsa): {logic.penalty_label(task.penalty_ball, task.penalty_sum)}"]
+        + ([] if delivered else [f"⚠️ {escape(name)} botni ochmagan — /start bosganda yetib boradi."])),
+        (task.source_chat_id, task.source_message_ids) if data["media"] else None)
     await callback.message.answer(f"✅ Vazifa #{task_id} yuborildi — {escape(name)}. Muddat: {fmt_dt(deadline)}.",
                                   parse_mode="HTML", reply_markup=controls_kb(task))
     notify_group(callback.bot, task.department_id,
@@ -748,6 +758,8 @@ async def on_accept(callback: CallbackQuery) -> None:
             return
         else:
             await callback.answer("✅ Qabul qilindi")
+            jobs.notify_topic(callback.bot, task.creator_id, f"✅ {jobs.tname(task)} qabul qildi — "
+                                                             f"{escape(emp.full_name)}")
         await session.commit()
         kind = row.kind
     await edit_markup(callback.bot, callback.message.chat.id, callback.message.message_id,
@@ -809,6 +821,8 @@ async def on_refuse_reason(message: Message, state: FSMContext) -> None:
     await edit_markup(message.bot, message.chat.id, row.card_message_id, None)
     await message.answer(f"❌ Rad etildi. #{task.id} {escape(by.full_name if by else '')} ga qaytdi.", parse_mode="HTML")
     logger.info("vazifa #%s: %s rad etdi", task.id, emp.id)
+    jobs.notify_topic(message.bot, task.creator_id, f"❌ {jobs.tname(task)} rad etdi — {escape(emp.full_name)}\n"
+                                                    f"Sabab: {escape(reason)}")
     if by and by.telegram_id:
         await send(message.bot, by.telegram_id,
                    f"❌ {escape(emp.full_name)} vazifa #{task.id} ni rad etdi.\n<b>{escape(task.title)}</b>\n"
@@ -896,6 +910,8 @@ async def on_delegate_done(callback: CallbackQuery, state: FSMContext) -> None:
     if own is not None:
         await edit_markup(callback.bot, callback.message.chat.id, own.card_message_id, None)
     await _edit(callback, f"✅ #{task.id} {escape(_names([got[r.employee_id] for r in rows]))}ga berildi.")
+    jobs.notify_topic(callback.bot, task.creator_id, f"👥 {jobs.tname(task)} {escape(emp.full_name)} → "
+                                                     f"{escape(_names([got[r.employee_id] for r in rows]))}")
     for r in rows:
         await jobs.deliver(callback.bot, r.id)
 
@@ -918,6 +934,7 @@ async def on_self_take(callback: CallbackQuery) -> None:
             return
         await service.sync_penalties(session, task, now)
         await jobs.resend_card(callback.bot, session, task, row, emp, "🙋 Vazifa yana sizda.")
+        jobs.notify_topic(callback.bot, task.creator_id, f"🙋 {jobs.tname(task)} {escape(emp.full_name)} o'zi bajaradi")
         await session.commit()
     await callback.answer("✅")
     await _drop_markup(callback)
@@ -975,11 +992,13 @@ async def on_proof(message: Message, state: FSMContext) -> None:
         amount = (await service.penalty_amounts(session, [task.id])).get((task.id, emp.id), 0)
     await edit_markup(message.bot, message.chat.id, row.card_message_id, None)
     await message.answer(f"✅ Yuborildi. {escape(creator.full_name)} tekshiradi.", parse_mode="HTML")
+    got = logic.penalty_text(score, amount)
+    late = f"{hours} soat kechikdi" + (f" · {got}" if got else "") if hours else "o'z vaqtida"
+    jobs.notify_topic(message.bot, task.creator_id, f"📷 {jobs.tname(task)} bajarildi — {escape(emp.full_name)} · {late}",
+                      (message.chat.id, [m["message_id"] for m in media]))
     if creator and creator.telegram_id:
         await jobs.copy_or_resend(message.bot, creator.telegram_id, message.chat.id, [m["message_id"] for m in media],
                                   [])
-        got = logic.penalty_text(score, amount)
-        late = f"{hours} soat kechikdi" + (f" · {got}" if got else "") if hours else "o'z vaqtida"
         await send(message.bot, creator.telegram_id,
                    f"📷 #{task.id} bajarildi deb yuborildi — {escape(emp.full_name)}\n<b>{escape(task.title)}</b>\n"
                    f"Muddat: {fmt_dt(task.deadline)} · {late}", reply_markup=review_kb(task.id))
@@ -1032,6 +1051,10 @@ async def on_approve(callback: CallbackQuery) -> None:
     who = ", ".join(e.full_name for a, e in people) or "—"
     when = f"{late} soat kech" if late else "o'z vaqtida"
     notify_group(callback.bot, task.department_id, f"✅ #{task.id} yopildi — {escape(who)} ({when})")
+    total = logic.penalty_text(sum(scores.get((task.id, e.id), 0.0) for a, e in people),
+                               sum(amounts.get((task.id, e.id), 0) for a, e in people))
+    jobs.notify_topic(callback.bot, task.creator_id, f"✅ {jobs.tname(task)} yopildi — {escape(who)} ({when})"
+                      + (f" · jarima: {total}" if total else ""))
 
 
 @private.callback_query(F.data.startswith("vz:back:"))
@@ -1099,6 +1122,8 @@ async def on_send_back_reason(message: Message, state: FSMContext) -> None:
         await session.commit()
     await edit_markup(message.bot, message.chat.id, data.get("card"), None)
     await message.answer(f"↩️ #{task.id} qaytarildi.", reply_markup=controls_kb(task))
+    jobs.notify_topic(message.bot, task.creator_id, f"↩️ {jobs.tname(task)} qaytarildi. Sabab: {escape(reason)}",
+                      (message.chat.id, [m["message_id"] for m in media]) if media else None)
 
 
 # --- Boshqaruv kartasi: muddat, boshqaga, bekor (TZ §6.7) ----------------------------------------------
@@ -1148,6 +1173,7 @@ async def on_cancel_reason(message: Message, state: FSMContext) -> None:
             await send(message.bot, e.telegram_id, f"✖️ #{task.id} bekor qilindi. Sabab: {escape(reason)}"
                        + (f"\nJarima: {got}." if got and not silent else ""))
     notify_group(message.bot, task.department_id, f"✖️ #{task.id} bekor qilindi — {escape(task.title)}")
+    jobs.notify_topic(message.bot, task.creator_id, f"✖️ {jobs.tname(task)} bekor qilindi. Sabab: {escape(reason)}")
 
 
 @private.callback_query(F.data.startswith("vz:re:"))
@@ -1190,6 +1216,7 @@ async def _do_reassign(callback: CallbackQuery, state: FSMContext) -> None:
     await _edit(callback, f"✅ #{task.id} endi — {escape(target.full_name)}. Muddat: {fmt_dt(task.deadline)}.",
                 controls_kb(task))
     logger.info("vazifa #%s boshqaga berildi: -> %s (%s)", task.id, target.id, emp.id)
+    jobs.notify_topic(callback.bot, task.creator_id, f"🔁 {jobs.tname(task)} endi — {escape(target.full_name)}")
 
 
 @private.callback_query(F.data.startswith("vz:chd:"))
@@ -1225,6 +1252,7 @@ async def _do_change_deadline(target, state: FSMContext, deadline: datetime) -> 
         if e.telegram_id and a.delivered_at:
             await send(reply.bot, e.telegram_id, f"⏱ #{task.id} muddati o'zgardi: {fmt_dt(deadline)}")
     text = f"⏱ #{task.id} yangi muddat: {fmt_dt(deadline)} ({fmt_left(deadline, now)})."
+    jobs.notify_topic(reply.bot, task.creator_id, f"⏱ {jobs.tname(task)} muddati o'zgardi: {fmt_dt(deadline)}")
     if isinstance(target, CallbackQuery):
         await _edit(target, text, controls_kb(task))
     else:

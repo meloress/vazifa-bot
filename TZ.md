@@ -499,6 +499,13 @@ Trello botdagi `_blocked_reported` kabi) "⚠️ {Ism} botni bloklagan — xabar
   faqat "Umumiy" guruhga.
 - Guruhga yuborish orasida `GROUP_GAP` (3,5 s) — Telegram guruh limiti.
 
+### 8.4a Sotuvchi topic'i (foydalanuvchi, 2026-12-02)
+Sotuvchi bergan vazifaning butun yo'li uning guruh topic'iga (`service.CREATOR_TOPICS`: Jasur → guruh
+`-1002543807233` topic 22909, Abdurahim → 22930, Husniddin → 22927; bot guruhda bo'lishi shart): berildi (to'liq
+tafsilot + asl rasm/video/ovoz), qabul qildi / avtomatik qabul, rad etdi (sabab), ishchiga berdi, o'zi bajaradi,
+boshqaga berildi, muddat o'zgardi, muddati o'tdi, bajarildi (isbot rasmi), qaytarildi (sabab, rasm), yopildi
+(jarima bilan), bekor qilindi (sabab). `jobs.notify_topic` — guruh navbatida (`GROUP_GAP`), tartib saqlanadi.
+
 ### 8.5 Statistika (`send_stats`, kuniga `stats_times` marta)
 Bo'lim guruhiga (shu bo'lim):
 ```
