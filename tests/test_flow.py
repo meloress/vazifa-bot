@@ -278,7 +278,7 @@ async def main():
     assert fs.buttons(101) == [f"vz:pa:{i}" for i in range(5)] + ["vz:bk", "vz:x"], fs.buttons(101)
     await cb(101, "vz:pa:0")
     confirm = fs.last(101).text
-    assert "Jarima (muddat o'tsa): yo'q" in confirm, confirm
+    assert "Jarima (kechiksa): yo'q" in confirm, confirm
     assert "Nomi: Eshik qiyshiq — tuzatish" in confirm and "Ijrochi: Ali Valiyev" in confirm and "⚠️" not in confirm
     await asyncio.gather(cb(101, "vz:ok"), cb(101, "vz:ok"))  # bir vaqtda ikki marta — ikkinchi vazifa YO'Q
     await settle()
@@ -330,7 +330,7 @@ async def main():
     fs.clear()
     await jobs.tick(bot)
     rep = [t for t in fs.texts(104) if "hali yopilmagan" in t]
-    assert len(rep) == 1 and "Jarima: -0,42 ball" in rep[0], rep
+    assert len(rep) == 1 and "Hozircha jarima: -0,42 ball" in rep[0], rep
     assert fs.texts(101) == []  # creator'ga takror yo'q
     assert (await kpi(5))[0][0] == -0.54  # 13 soat
 

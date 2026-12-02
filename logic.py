@@ -199,14 +199,23 @@ def kpi_reason(task_id: int, title: str, hours: int) -> str:
     return f"{REASON_PREFIX} #{task_id} «{title}» — muddatdan {hours} soat kech"
 
 
-# Yaratishda tanlanadigan jarima (foydalanuvchi, 2026-11-30): muddat o'tsa — BIR MARTA, soatlik formula o'rniga.
+# Yaratishda tanlanadigan jarima (soatlik formula o'rniga). Ball va summa — BIR SUTKALIK; har boshlangan kechikkan
+# soatga 1/24 ulushi yoziladi (foydalanuvchi, 2026-12-02; 2026-11-30 dagi "bir marta" o'rniga).
 PENALTY_BALLS = [0, 0.5, 1, 1.5, 2, 2.5, 3]
 PENALTY_SUMS = [0, 50000, 75000, 100000, 200000]
 
 
+def _per_hours(value, hours: int) -> Decimal:
+    return Decimal(str(value)) * hours / 24
+
+
 def fixed_penalty(ball: float, amount: int, hours: int) -> tuple[float, int]:
-    """(jami ball (manfiy yoki 0), summa) — kechikkan bo'lsa (hours > 0) tanlangan, aks holda 0."""
-    return (-float(ball) if ball else 0.0, int(amount)) if hours > 0 else (0.0, 0)
+    """(jami ball (manfiy yoki 0), summa so'm) — sutkalik qiymat × kechikkan soat / 24 (har boshlangan soat).
+    Ball 2 xonagacha, summa butun so'mgacha (yarmi yuqoriga). Masalan 1,5 ball · 100 000, 4 soat -> -0,25 · 16 667."""
+    if hours <= 0:
+        return 0.0, 0
+    score = -round_ball(_per_hours(ball or 0, hours)) if ball else 0.0
+    return score, int(_per_hours(amount or 0, hours).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def fmt_sum(amount: int) -> str:
@@ -220,8 +229,17 @@ def penalty_text(score: float, amount: int) -> str:
 
 
 def penalty_label(ball: float | None, amount: int) -> str:
-    """Tanlangan jarima: "-1 ball · 50 000 so'm" / "yo'q"."""
-    return penalty_text(-ball if ball else 0, amount) or "yo'q"
+    """Tanlangan jarima: "sutkasiga -1,5 ball · 100 000 so'm (soatiga -0,0625 ball · 4 167 so'm)" / "yo'q"."""
+    day = penalty_text(-ball if ball else 0, amount)
+    if not day:
+        return "yo'q"
+    hour = []
+    if ball:
+        h = f"{-_per_hours(ball, 1):+.4f}".rstrip("0").rstrip(".").replace(".", ",")
+        hour.append(f"{h} ball")
+    if amount:
+        hour.append(fmt_sum(_per_hours(amount, 1).quantize(Decimal("1"), rounding=ROUND_HALF_UP)))
+    return f"sutkasiga {day} (soatiga {' · '.join(hour)})"
 
 
 def payment_date(month_start: date, total_minus: float, balls_per_day_shift: int) -> date:

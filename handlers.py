@@ -659,7 +659,7 @@ async def _show_confirm(target, state: FSMContext) -> None:
     lines += [] if everyone else [f"Bo'lim: {escape(service.PICKER_LABEL[data['dep']])}"]
     lines += [f"Ijrochi: {who}",
               f"Muddat: {fmt_dt(deadline)} ({fmt_left(deadline, service.utcnow())})",
-              f"Jarima (muddat o'tsa): {logic.penalty_label(data['penalty_ball'], data['penalty_sum'])}"]
+              f"Jarima (kechiksa): {logic.penalty_label(data['penalty_ball'], data['penalty_sum'])}"]
     closed = [p for p in people if p.id not in members or not p.telegram_id]
     if closed:
         lines.append(f"\n⚠️ Botni hali ochmagan: {len(closed)} kishi — ularga /start bosganda yetib boradi.")
@@ -724,7 +724,7 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
         + ([escape(desc[:2000])] if desc and desc != task.title.strip() else [])
         + [f"Ijrochi: {escape(name)}" + (" (brigadir)" if data["kind"] == "brigadier" else ""),
            f"Muddat: {fmt_dt(deadline)}",
-           f"Jarima (muddat o'tsa): {logic.penalty_label(task.penalty_ball, task.penalty_sum)}"]
+           f"Jarima (kechiksa): {logic.penalty_label(task.penalty_ball, task.penalty_sum)}"]
         + ([] if delivered else [f"⚠️ {escape(name)} botni ochmagan — /start bosganda yetib boradi."])),
         (task.source_chat_id, task.source_message_ids) if data["media"] else None)
     await callback.message.answer(f"✅ Vazifa #{task_id} yuborildi — {escape(name)}. Muddat: {fmt_dt(deadline)}.",

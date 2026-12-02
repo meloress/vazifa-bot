@@ -232,7 +232,7 @@ async def main():
     await cb(101, "vz:pb:2")
     await cb(101, "vz:pa:1")
     conf = fs.texts(101)[-1]
-    assert "Ijrochi: Vali Sardorov" in conf and "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in conf, conf
+    assert "Ijrochi: Vali Sardorov" in conf and "Jarima (kechiksa): sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm)" in conf, conf
     await cb(101, "vz:bk")  # tasdiqdan -> summa
     assert fs.texts(101)[-1] == "Muddat o'tsa — jarima summasi?"
     await cb(101, "vz:bk")  # summadan -> ball
@@ -576,17 +576,23 @@ async def main():
     await msg(997, text="/vazifalar")
     assert fs.texts(997)[-1] == handlers.NOT_REGISTERED
 
-    # ---- P. Tanlangan jarima (2026-11-30): muddat o'tsa — BIR MARTA ball + summa ---------------------
+    # ---- P. Tanlangan jarima: SUTKALIK ball + summa, har kechikkan soatga 1/24 (2026-12-02) -----------
     async def amounts(t):
         async with async_session() as s:
             return await service.penalty_amounts(s, [t])
+
+    async def got(emp, t):  # (jami ball, jami summa) — oy almashsa ham (bir nechta qator) yig'indi
+        return logic.round_ball(sum(await kpi_for(emp, t))), sum((await amounts(t)).values())
+
+    def per(hours):  # 1 ball / 50 000 so'm sutkasiga
+        return logic.fixed_penalty(1, 50000, hours)
 
     fs.clear()
     tp = await create(101, "Jarimali vazifa", "kroy", "vz:emp:5", preset=0, ball=2, amount=1, old=False)  # 1 / 50 000
     task_p = await one(VazifaTask, tp)
     assert task_p.penalty_ball == 1.0 and task_p.penalty_sum == 50000
-    assert "Kechiksa jarima: -1 ball · 50 000 so'm" in fs.last(104).text, fs.last(104).text
-    assert any("Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in t for t in fs.texts(101))
+    assert "Kechiksa jarima: sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm)" in fs.last(104).text, fs.last(104).text
+    assert any("Jarima (kechiksa): sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm)" in t for t in fs.texts(101))
     await cb(104, f"vz:acc:{tp}")
     travel(hours=1, minutes=59)
     await tick()
@@ -594,28 +600,31 @@ async def main():
     fs.clear()
     travel(minutes=2)
     await tick()
-    assert await kpi_for(5, tp) == [-1.0] and await amounts(tp) == {(tp, 5): 50000}
-    assert has(104, f"🔴 #{tp} muddati o'tdi. Jarima: -1 ball · 50 000 so'm.") == 1, fs.texts(104)
-    for _ in range(3):  # soatlar o'tadi — ball o'smaydi (bir marta)
+    assert await got(5, tp) == per(1) == (-0.04, 2083), await got(5, tp)  # 1 boshlangan soat
+    assert has(104, f"🔴 #{tp} muddati o'tdi. Har boshlangan soat uchun jarima yoziladi — sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm).") == 1, fs.texts(104)
+    for _ in range(3):  # soatlar o'tadi — jarima soat sayin o'sadi
         travel(hours=10)
         await tick()
-    assert await kpi_for(5, tp) == [-1.0] and await amounts(tp) == {(tp, 5): 50000}
+    assert await got(5, tp) == per(31) == (-1.29, 64583), await got(5, tp)  # 30 soat 1 daqiqa — 31 soat
     assert has(104, f"🔴 #{tp} hali yopilmagan") and all(
-        "Jarima: -1 ball · 50 000 so'm" in t for t in fs.texts(104) if t.startswith(f"🔴 #{tp} hali"))
+        "Hozircha jarima: -" in t for t in fs.texts(104) if t.startswith(f"🔴 #{tp} hali"))
     await msg(104, text="/ball")
     assert "💰 Jarima summasi: <b>" in fs.texts(104)[-1], fs.texts(104)[-1]
     await cb(101, f"vz:chd:{tp}")  # muddat uzaytirildi — kechikish yo'q: ball ham, summa ham olinadi (S8)
     await cb(101, "vz:dl:1")
-    assert await kpi_for(5, tp) == [] and await amounts(tp) == {}
-    travel(hours=5)  # yangi muddatdan ham o'tdi — yana bir marta
+    assert await got(5, tp) == (0.0, 0)
+    travel(hours=5)  # yangi muddatdan 1 soat o'tdi — qaytadan soat sayin
     await tick()
-    assert await kpi_for(5, tp) == [-1.0] and await amounts(tp) == {(tp, 5): 50000}
+    assert await got(5, tp) == per(1)
     await cb(104, f"vz:done:{tp}")
     await msg(104, photo=True)
-    assert any(f"📷 #{tp} bajarildi" in t and "kechikdi · -1 ball · 50 000 so'm" in t for t in fs.texts(101))
+    assert any(f"📷 #{tp} bajarildi" in t and "1 soat kechikdi · -0,04 ball · 2 083 so'm" in t for t in fs.texts(101))
+    travel(hours=10)
+    await tick()
+    assert await got(5, tp) == per(1)  # tekshiruvda — o'smaydi
     fs.clear()
     await cb(101, f"vz:ap:{tp}")
-    assert fs.texts(104) == [f"✅ #{tp} qabul qilindi. Jarima: -1 ball · 50 000 so'm."], fs.texts(104)
+    assert fs.texts(104) == [f"✅ #{tp} qabul qilindi. Jarima: -0,04 ball · 2 083 so'm."], fs.texts(104)
 
     t_ok = await create(101, "O'z vaqtida", "kroy", "vz:emp:5", preset=1, ball=6, amount=4, old=False)  # 3 / 200 000
     await cb(104, f"vz:acc:{t_ok}")
@@ -631,7 +640,7 @@ async def main():
     t_sum = await create(101, "Faqat summa", "kroy", "vz:emp:5", preset=0, ball=0, amount=2, old=False)  # 0 / 75 000
     travel(hours=3)
     await tick()
-    assert await kpi_for(5, t_sum) == [] and await amounts(t_sum) == {(t_sum, 5): 75000}
+    assert await kpi_for(5, t_sum) == [] and await amounts(t_sum) == {(t_sum, 5): 3125}  # 75 000 / 24
     pen_rows = await q(select(db.VazifaPenalty).where(db.VazifaPenalty.task_id == t_sum))
     assert len(pen_rows) == 1 and pen_rows[0][0].score == 0 and pen_rows[0][0].hours == 1  # kechikish qayd qilindi
 
@@ -640,7 +649,7 @@ async def main():
     assert "Kechiksa jarima" not in fs.last(107).text
     travel(hours=3)
     await tick()
-    assert await kpi_for(8, t_sil) == [-1.0] and await amounts(t_sil) == {(t_sil, 8): 50000}
+    assert await got(8, t_sil) == per(1)
     assert has(107, f"🔴 #{t_sil} muddati o'tdi.") == 1 and not any("Jarima" in t for t in fs.texts(107))
 
     import webapp
@@ -653,19 +662,19 @@ async def main():
         return r.status, await r.json()
 
     st, card = await api_p(104, "GET", f"/tasks/{tp}")
-    assert st == 200 and card["penalty_choice"] == "-1 ball · 50 000 so'm"
-    live = [p for p in card["penalties"] if not p["cancelled"]]
-    assert [(p["score"], p["amount"]) for p in live] == [(-1.0, 50000)], card["penalties"]
+    assert st == 200 and card["penalty_choice"] == "sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm)"
+    live = [p for p in card["penalties"] if not p["cancelled"] and (p["score"] or p["amount"])]
+    assert [(p["score"], p["amount"]) for p in live] == [(-0.04, 2083)], card["penalties"]
     st, sil = await api_p(107, "GET", f"/tasks/{t_sil}")
     assert sil["penalty_choice"] is None and sil["penalties"] == []
     st, stats_ = await api_p(100, "GET", "/stats")
     ali = next(p for p in stats_["people"] if p["name"] == "Ali Valiyev")
-    assert ali["amount"] >= 125000, ali  # 50 000 + 75 000
-    assert any(d["amount"] >= 125000 for d in stats_["departments"]), stats_["departments"]
+    assert ali["amount"] >= 2083 + 3125, ali
+    assert any(d["amount"] >= 2083 + 3125 for d in stats_["departments"]), stats_["departments"]
     fs.clear()
     st, _ = await api_p(100, "POST", f"/penalties/{live[0]['id']}/cancel")
     assert st == 200 and await amounts(tp) == {} and await kpi_for(5, tp) == []
-    assert has(104, f"✅ #{tp} bo'yicha jarima (-1 ball · 50 000 so'm) bekor qilindi") == 1, fs.texts(104)
+    assert has(104, f"✅ #{tp} bo'yicha jarima (-0,04 ball · 2 083 so'm) bekor qilindi") == 1, fs.texts(104)
     await cl.close()
     fs.clear()  # guruh statistikasi: oy jarimasi + summa
     await jobs.send_stats(tf.bot, "23:59")
@@ -715,7 +724,7 @@ async def main():
     await cb(101, "vz:pa:1")
     conf = fs.texts(101)[-1]
     assert f"Ijrochi: 📢 Barchaga — {len(expected)} kishi" in conf and "Bo'lim:" not in conf, conf
-    assert "Botni hali ochmagan:" in conf and "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in conf
+    assert "Botni hali ochmagan:" in conf and "Jarima (kechiksa): sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm)" in conf
     await asyncio.gather(cb(101, "vz:ok"), cb(101, "vz:ok"))  # ikki marta bosildi — bir marta yaratiladi
     await tf.settle()
     made = [r[0] for r in await q(select(VazifaTask).where(VazifaTask.title == "Ertaga 09:00 majlis — hamma kelsin"))]
@@ -760,7 +769,7 @@ async def main():
     assert all(m.message_thread_id == 55 for m in topic()) and topic(), topic()
     first = ttexts()[0]
     assert first.startswith(f"🆕 <b>Vazifa #{tr}</b> · Kroychi") and "Ijrochi: Ali Valiyev" in first, first
-    assert "Oshxona eshigi chiqib ketgan" in first and "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" in first
+    assert "Oshxona eshigi chiqib ketgan" in first and "Jarima (kechiksa): sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball · 2 083 so'm)" in first
     assert [type(m).__name__ for m in topic()] == ["SendMessage", "CopyMessages"]  # asl rasm ham
     name = f"#{tr} «Mijoz eshigi»"
     await cb(104, f"vz:acc:{tr}")

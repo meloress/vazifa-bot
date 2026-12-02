@@ -526,7 +526,7 @@ async def _phase_overdue(session, s, now, out: _Out) -> None:
             elif task.penalty_ball is None:  # eski vazifa — soatlik formula
                 note = " Har boshlangan soat uchun jarima ball yoziladi."
             elif task.penalty_ball or task.penalty_sum:
-                note = f" Jarima: {logic.penalty_label(task.penalty_ball, task.penalty_sum)}."
+                note = f" Har boshlangan soat uchun jarima yoziladi — {logic.penalty_label(task.penalty_ball, task.penalty_sum)}."
             else:
                 note = ""
             for a, e in people:
@@ -546,7 +546,7 @@ async def _phase_overdue(session, s, now, out: _Out) -> None:
             amounts = await service.penalty_amounts(session, [task.id])
             for a, e in people:
                 got = logic.penalty_text(scores.get((task.id, e.id), 0.0), amounts.get((task.id, e.id), 0))
-                ball = "" if hide or not got else f" Jarima: {got}"
+                ball = "" if hide or not got else f" Hozircha jarima: {got}"
                 out.msgs.append((e.telegram_id, f"🔴 #{task.id} hali yopilmagan — {fmt_left(task.deadline, now)}.{ball}",
                                  {}, (task.id, e.id)))
 

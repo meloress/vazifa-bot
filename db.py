@@ -140,7 +140,7 @@ class VazifaTask(Base):
     warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_overdue_notice_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_review_reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # Yaratishda tanlanadi (2026-11-30): muddat o'tsa — bir marta shu ball (kpi_logs) va summa (so'm).
+    # Yaratishda tanlanadi: SUTKALIK ball (kpi_logs) va summa (so'm); har kechikkan soatga 1/24 (2026-12-02).
     # NULL — eski vazifa: soatlik formula (logic.penalty_score).
     penalty_ball: Mapped[float | None] = mapped_column(Numeric(3, 1, asdecimal=False))
     penalty_sum: Mapped[int] = mapped_column(Integer, default=0, server_default="0")

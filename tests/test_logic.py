@@ -183,15 +183,19 @@ assert "Noyabr jarimasi: -1,25 ball · 50 000 so'm" in gen and "• Kroychi — 
 assert "· 75 000 so'm" in dept_stats_text("Kroychi", at, 0, 0, 0, 0, -1, [], 75000)
 assert "so'm" not in dept_stats_text("Raspil", at, 0, 0, 0, 0, None, [], 0)
 
-# --- Tanlangan jarima (2026-11-30): muddat o'tsa — bir marta --------------------------------
+# --- Tanlangan jarima: SUTKALIK, har boshlangan kechikkan soatga 1/24 (2026-12-02) ----------
 from logic import PENALTY_BALLS, PENALTY_SUMS, fixed_penalty, fmt_sum, penalty_label, penalty_text  # noqa: E402
 assert PENALTY_BALLS == [0, 0.5, 1, 1.5, 2, 2.5, 3] and PENALTY_SUMS == [0, 50000, 75000, 100000, 200000]
-assert fixed_penalty(1.5, 50000, 0) == (0.0, 0)            # o'z vaqtida — hech narsa
-assert fixed_penalty(1.5, 50000, 1) == (-1.5, 50000) == fixed_penalty(1.5, 50000, 300)  # soatga bog'liq emas
-assert fixed_penalty(0, 75000, 5) == (0.0, 75000)
+assert fixed_penalty(1.5, 100000, 0) == (0.0, 0)          # o'z vaqtida — hech narsa
+assert fixed_penalty(1.5, 100000, 4) == (-0.25, 16667)     # 4/24 sutka
+assert fixed_penalty(1.5, 100000, 24) == (-1.5, 100000)    # to'liq sutka
+assert fixed_penalty(1.5, 100000, 36) == (-2.25, 150000)   # 1,5 sutka
+assert fixed_penalty(1, 50000, 1) == (-0.04, 2083) and fixed_penalty(1, 50000, 10) == (-0.42, 20833)
+assert fixed_penalty(0, 75000, 5) == (0.0, 15625) and fixed_penalty(3, 0, 8) == (-1.0, 0)
 assert fmt_sum(200000) == "200 000 so'm" and fmt_sum(0) == "0 so'm"
-assert penalty_label(1, 50000) == "-1 ball · 50 000 so'm" and penalty_label(0, 0) == "yo'q"
-assert penalty_label(2.5, 0) == "-2,5 ball" and penalty_label(0, 100000) == "100 000 so'm"
+assert penalty_label(1.5, 100000) == "sutkasiga -1,5 ball · 100 000 so'm (soatiga -0,0625 ball · 4 167 so'm)"
+assert penalty_label(0, 0) == "yo'q" and penalty_label(2.5, 0) == "sutkasiga -2,5 ball (soatiga -0,1042 ball)"
+assert penalty_label(0, 75000) == "sutkasiga 75 000 so'm (soatiga 3 125 so'm)"
 assert penalty_text(-0.5, 0) == "-0,5 ball" and penalty_text(0, 0) == ""
 
 # --- Sozlamalar (TZ §9) ----------------------------------------------------------------

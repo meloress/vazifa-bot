@@ -249,10 +249,11 @@ Bitta odam tanlanadi (brigadir tanlasa `kind="brigadier"`, aks holda `kind="dire
 
 **4-qadam — muddat** (§6.3).
 
-**4a/4b-qadam — jarima** (foydalanuvchi, 2026-11-30; §7.0): "Muddat o'tsa — jarima bali?"
+**4a/4b-qadam — jarima** (SUTKALIK, soatga bo'lib — §7.0): "Muddat o'tsa — jarima bali?"
 `[0] [-0,5] [-1] [-1,5]` `[-2] [-2,5] [-3]`, keyin "Muddat o'tsa — jarima summasi?" `[0] [50 000 so'm]`
 `[75 000 so'm] [100 000 so'm]` `[200 000 so'm]` (`logic.PENALTY_BALLS`, `logic.PENALTY_SUMS`); har birida
-`[⬅️ Orqaga] [✖️ Bekor]`. Tasdiqda: "Jarima (muddat o'tsa): -1 ball · 50 000 so'm" (yoki "yo'q").
+`[⬅️ Orqaga] [✖️ Bekor]`. Tasdiqda: "Jarima (kechiksa): sutkasiga -1 ball · 50 000 so'm (soatiga -0,0417 ball ·
+2 083 so'm)" (yoki "yo'q").
 
 **5-qadam — tasdiq.**
 ```
@@ -401,17 +402,20 @@ Muddat: 29.11 18:00 · 2 soat kechikdi · −0,08 ball
 
 ## 7. Ball
 
-### 7.0 Tanlangan jarima (foydalanuvchi, 2026-11-30 — soatlik formula O'RNIGA)
+### 7.0 Tanlangan jarima — SUTKALIK, soatga bo'lib (foydalanuvchi: 2026-11-30, qayta 2026-12-02)
 - Vazifa berishda tanlanadi: ball (0; 0,5; 1; 1,5; 2; 2,5; 3) va summa (0; 50 000; 75 000; 100 000; 200 000 so'm) —
-  `vazifa_tasks.penalty_ball`, `penalty_sum`.
-- Ijrochi muddatdan kechiksa (kechikish §7.2 bo'yicha: `refused`/`review` vaqti kirmaydi) — **bir marta**:
-  `kpi_logs` ga `-ball` (oylik kuni §7.5), `vazifa_penalties.amount` ga summa. Necha soat kechikishi ahamiyatsiz.
-  O'z vaqtida — hech narsa. Muddat uzaytirilib kechikish yo'qolsa — ikkalasi ham olinadi (S8), yana o'tsa — yana bir
-  marta. Bekor qilingan vazifada yozilgani qoladi (S9). Admin jarimani bekor qilsa — ball ham, summa ham (§7.7).
-- Summa faqat vazifa botida: kartada ("Kechiksa jarima: …"), "muddati o'tdi"/takror/tekshiruv/yopildi/bekor
-  xabarlarida ("Jarima: -1 ball · 50 000 so'm"), `/ball` ("💰 Jarima summasi"), guruh statistikasida (oy jarimasi
-  yonida), Mini App vazifa sahifasi va statistikada (xodim/bo'lim, oy bo'yicha). `silent_penalty` bo'limda xodimga
-  aytilmaydi (yoziladi). Oylikdan ushlash — buxgalteriya shu ro'yxat bo'yicha.
+  `vazifa_tasks.penalty_ball`, `penalty_sum`. Ikkalasi ham **bir sutkalik** jarima.
+- Ijrochi kechiksa (kechikish §7.2 bo'yicha: `refused`/`review` vaqti kirmaydi) — har **boshlangan** soatga 1/24
+  ulush (`logic.fixed_penalty`): ball = sutkalik × soat / 24 (2 xona), summa = sutkalik × soat / 24 (butun so'm,
+  yarmi yuqoriga). Masalan sutkasiga −1,5 ball · 100 000 so'm: 4 soat → −0,25 · 16 667; 24 soat → −1,5 · 100 000;
+  36 soat → −2,25 · 150 000. Soat sayin o'sib boradi (tick), `kpi_logs` / `vazifa_penalties.amount` yangilanadi.
+- Matnlarda: "sutkasiga -1,5 ball · 100 000 so'm (soatiga -0,0625 ball · 4 167 so'm)" (`logic.penalty_label`) —
+  tasdiqda "Jarima (kechiksa): …", kartada "Kechiksa jarima: …", "muddati o'tdi"da "Har boshlangan soat uchun jarima
+  yoziladi — …"; takrorda "Hozircha jarima: …"; tekshiruv/yopildi/bekorda yozilgan jami.
+- Muddat uzaytirilsa — kechikish qayta hisoblanadi (S8). Bekor qilinganda yozilgani qoladi (S9). Admin bekor qilsa —
+  ball ham, summa ham (§7.7). `silent_penalty` bo'limda xodimga aytilmaydi (yoziladi).
+- Summa faqat vazifa botida: xabarlar, `/ball` ("💰 Jarima summasi"), guruh statistikasi, Mini App. Oylikdan
+  ushlash — buxgalteriya shu ro'yxat bo'yicha.
 - `penalty_ball IS NULL` — 2026-11-30 gacha yaratilgan vazifa: §7.1 soatlik formula (o'zgarmagan).
 
 ### 7.1 Formula (TAYYOR — `logic.py`, testlangan) — faqat eski vazifalar (`penalty_ball IS NULL`)

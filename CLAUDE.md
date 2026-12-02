@@ -8,8 +8,8 @@ qarorlar (§2), har bir oqimning aniq matnlari (§6), ball formulasi (§7), bosq
 1. **Biznes qoidasini to'qimang.** TZ'da yo'q yoki §13 da ochiq bo'lsa — foydalanuvchidan so'rang (bosqich boshida,
    bitta xabarda). Bu biznes tizimi: xodimlarning bali va oylik kuni shunga bog'liq.
 2. **Bosqichma-bosqich** (§12): F0 → F8. Har bosqich oxirida TZ §12 jadvalidagi holatni yangilang.
-3. **Ball:** 2026-11-30 dan vazifa berishda **tanlanadi** (0–3 ball + 0–200 000 so'm), muddat o'tsa BIR MARTA
-   yoziladi (TZ §7.0, foydalanuvchi qarori). Soatlik formula (Trello bot bilan bir xil, `logic.py`) faqat eski
+3. **Ball:** vazifa berishda **tanlanadi** (0–3 ball + 0–200 000 so'm) — SUTKALIK; har boshlangan kechikkan soatga
+   1/24 ulush yoziladi (TZ §7.0, foydalanuvchi qarori 2026-12-02). Soatlik formula (Trello bot bilan bir xil, `logic.py`) faqat eski
    vazifalarga (`penalty_ball IS NULL`) — o'zgartirmang; Trello botda o'zgarsa — bu yerda ham, testi bilan.
 4. **Trello jadvallariga faqat 3 joyga yoziladi** (TZ §4.2): `kpi_logs`, `employees.next_payment_date`,
    `employees.telegram_id` (faqat NULL bo'lsa). Ustun/jadval qo'shilmaydi.
