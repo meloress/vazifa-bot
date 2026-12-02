@@ -12,6 +12,7 @@ ochmaydi (ikkinchisi holatni bo'sh ko'radi).
 import asyncio
 import logging
 from datetime import datetime
+from types import SimpleNamespace
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
@@ -23,13 +24,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from config import settings
-from db import Employee, VazifaAssignee, VazifaTask, async_session
+from db import Employee, VazifaAssignee, VazifaClaim, VazifaTask, async_session
 import jobs
 from jobs import (assignee_kb, controls_kb, edit_markup, notify_group, refused_kb, review_kb, send, send_msg)
 import logic
 from logic import (ACCEPTED, OPEN_STATUSES, REFUSED, REVIEW, RUNNING_STATUSES, SENT, escape, fmt_ball, fmt_dt,
                    fmt_left)
 import service
+import trello
 
 router = Router()
 private = Router()
@@ -78,6 +80,13 @@ class Delegate(StatesGroup):
     pick = State()
 
 
+class Claim(StatesGroup):
+    """Montajchi da'vosi (3-modul): zakaz raqami, kamchilik turi; ko'rib chiquvchining rad etish sababi."""
+    order = State()
+    kind = State()
+    reject = State()
+
+
 # Callback data prefikslari (64 bayt chegarasi — faqat id va qisqa kalitlar):
 #   vz:new:yes|no   vz:dep:<kalit> vz:deps   vz:emp:<id>   vz:brg:<id>   vz:pg:<sahifa>   vz:noop
 #   vz:dl:<preset_index|m>   vz:pb:<ball_index>   vz:pa:<summa_index>   vz:ok   vz:x   vz:bk (bir qadam orqaga)                                 (yaratish / boshqaga / muddat)
@@ -85,6 +94,7 @@ class Delegate(StatesGroup):
 #   vz:dlg:<task>  vz:dw:<xodim>  vz:dok  vz:self:<task>                  (brigadir)
 #   vz:ap:<task>   vz:back:<task> vz:cn:<task>  vz:re:<task>  vz:chd:<task>  (topshirgan odam / admin)
 #   vz:gl:<bo'lim|0>                                                       (guruhni ulash)
+#   vz:cl  vz:ck:<tur> (montajchi)   vz:cv:<da'vo>  vz:cr:<da'vo> (ko'rib chiquvchi)        (da'vo, 3-modul)
 
 
 def _b(text: str, data: str) -> InlineKeyboardButton:
@@ -363,7 +373,7 @@ async def on_new(callback: CallbackQuery, state: FSMContext) -> None:
         return
     await callback.answer()
     data = await state.get_data()
-    title = logic.title_from(data.get("text"))
+    title = data["title"] if data.get("claim_id") else logic.title_from(data.get("text"))  # da'vo: nomi tayyor
     if len(title) < 3:
         await state.set_state(NewTask.title)
         await _edit(callback, "Vazifani qisqa yozing — nima qilish kerak?", _kb([[_b(BACK, "vz:bk")]]))
@@ -382,15 +392,21 @@ async def on_title(message: Message, state: FSMContext) -> None:
     await _ask_department(message, state)
 
 
-async def _ask_department(target, state: FSMContext) -> None:
+async def _ask_department(target, state: FSMContext, fresh: bool = False) -> None:
+    """fresh=True — bosilgan xabar o'zgarmaydi, savol yangi xabar bo'lib keladi (da'vo kartasi qolsin)."""
     await state.set_state(NewTask.department)
     rows = _pairs([_b(label, f"vz:dep:{key}") for key, label, _ in service.PICKER])
     data = await state.get_data()
-    if data.get("mode") == "new" and (await _me(target.from_user.id)).role in logic.MANAGER_ROLES:
+    if data.get("mode") == "new" and not data.get("claim_id") \
+            and (await _me(target.from_user.id)).role in logic.MANAGER_ROLES:
         rows = [[_b("📢 Barchaga", "vz:dep:all")]] + rows  # majlis va h.k. — har biriga alohida vazifa
     rows += [([_b(BACK, "vz:bk")] if data.get("mode") == "new" else []) + [_b("✖️ Bekor", "vz:x")]]
     text = f"#{data['task_id']} — kimga beramiz? Qaysi bo'lim?" if data.get("mode") == "re" else "Qaysi bo'lim?"
-    if isinstance(target, CallbackQuery):
+    if data.get("claim_id"):
+        text = f"Da'vo #{data['claim_id']} — aybdor qaysi bo'limda?"
+    if fresh:
+        await target.message.answer(text, reply_markup=_kb(rows))
+    elif isinstance(target, CallbackQuery):
         await _edit(target, text, _kb(rows))
     else:
         await target.answer(text, reply_markup=_kb(rows))
@@ -457,7 +473,8 @@ async def on_department(callback: CallbackQuery, state: FSMContext) -> None:
         return
     if key == "all":
         data = await state.get_data()
-        if data.get("mode") != "new" or (await _me(callback.from_user.id)).role not in logic.MANAGER_ROLES:
+        if data.get("mode") != "new" or data.get("claim_id") \
+                or (await _me(callback.from_user.id)).role not in logic.MANAGER_ROLES:
             await callback.answer(NO_RIGHT, show_alert=True)
             return
         await state.update_data(dep="all", assignee_id=None, kind="direct")
@@ -671,19 +688,31 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
     if data["dep"] == "all":
         await _submit_all(callback, data, deadline)
         return
+    claim_id, claimant = data.get("claim_id"), None
     async with async_session() as session:
         creator = await service.employee_by_tg(session, callback.from_user.id)
         target = await session.get(Employee, data["assignee_id"])
-        if creator is None or not await service.is_creator(session, creator) or target is None \
-                or not target.is_active:
+        if creator is None or target is None or not target.is_active or not (
+                await service.is_creator(session, creator)
+                or (claim_id and creator.role in service.CLAIM_REVIEWER_ROLES)):
             await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q yoki xodim faol emas.")
+            return
+        claim = await service.lock_claim(session, claim_id) if claim_id else None
+        if claim_id and (claim is None or claim.status != "new"):
+            await callback.message.answer(f"Da'vo #{claim_id} allaqachon ko'rib chiqilgan — vazifa yaratilmadi.")
             return
         task, row = await service.create_task(
             session, creator, data.get("dep_id") or target.department_id, data["title"], data.get("text") or None, deadline,
             data["chat_id"], data["message_ids"], data["media"], target.id, data["kind"],
             penalty_ball=data["penalty_ball"], penalty_sum=data["penalty_sum"])
+        if claim is not None:
+            claim.status, claim.reviewer_id, claim.task_id, claim.closed_at = "assigned", creator.id, task.id, task.created_at
+            claimant = await session.get(Employee, claim.employee_id)
         await session.commit()
         task_id, row_id, name = task.id, row.id, target.full_name
+    if claimant is not None and claimant.telegram_id:
+        await send(callback.bot, claimant.telegram_id,
+                   f"✅ Da'vo #{claim_id} ko'rib chiqildi: vazifa #{task_id} — {escape(name)}.")
     logger.info("vazifa #%s yaratildi: %s -> %s", task_id, creator.id, target.id)
     delivered = await jobs.deliver(callback.bot, row_id)
     async with async_session() as session:
@@ -1259,6 +1288,181 @@ async def _do_change_deadline(target, state: FSMContext, deadline: datetime) -> 
         await reply.answer(text, reply_markup=controls_kb(task))
 
 
+# --- Montajchi da'vosi (3-modul, 2026-12-02) ----------------------------------------------------------
+# Montajchi (Ustanovka bo'limi) foto/video yuboradi -> "Da'vo" -> zakaz raqami -> turi -> ko'rib chiquvchiga
+# (observer — Bahrom). U "Aybdorga vazifa" bosadi -> oddiy yaratish qadamlari (bo'lim, ijrochi, muddat,
+# jarima) da'vo fotosi va matni bilan; yoki "Asossiz" -> sabab montajchiga boradi.
+
+def _claim_kb(claim_id: int) -> InlineKeyboardMarkup:
+    return _kb([[_b("🧑‍🔧 Aybdorga vazifa", f"vz:cv:{claim_id}")], [_b("✖️ Asossiz", f"vz:cr:{claim_id}")]])
+
+
+def claim_card(claim: VazifaClaim, who: str, packing: str | None) -> str:
+    lines = [f"⚠️ <b>Da'vo #{claim.id}</b> · zakaz {claim.order_number}",
+             f"Turi: {logic.CLAIM_KIND_LABEL[claim.kind]}", f"Montajchi: {escape(who)}",
+             logic.claim_delivery_text(claim.delivered_at, claim.late, claim.created_at),
+             packing or "📦 Upakovka ma'lumoti yo'q"]
+    if claim.text:
+        lines += ["", escape(claim.text[:1500])]
+    return "\n".join(lines + ["", "Aybdorni tanlang — vazifa unga boradi."])
+
+
+async def _ask_claim_kind(target, state: FSMContext) -> None:
+    await state.set_state(Claim.kind)
+    order = (await state.get_data())["order"]
+    rows = [[_b(label, f"vz:ck:{key}")] for key, label in logic.CLAIM_KINDS] + [[_b("✖️ Bekor", "vz:x")]]
+    if isinstance(target, CallbackQuery):
+        await _edit(target, f"Zakaz {order} — kamchilik turi?", _kb(rows))
+    else:
+        await target.answer(f"Zakaz {order} — kamchilik turi?", reply_markup=_kb(rows))
+
+
+@private.callback_query(F.data == "vz:cl")
+async def on_claim(callback: CallbackQuery, state: FSMContext) -> None:
+    if await state.get_state() != NewTask.ask.state:
+        await callback.answer(STALE)
+        await _drop_markup(callback)
+        return
+    emp = await _me(callback.from_user.id)
+    async with async_session() as session:
+        if emp is None or not await service.is_installer(session, emp):
+            await callback.answer(NO_RIGHT, show_alert=True)
+            return
+    await callback.answer()
+    order = logic.order_number((await state.get_data()).get("text"))
+    await state.update_data(order=order)
+    if order is None:
+        await state.set_state(Claim.order)
+        await _edit(callback, "Zakaz raqamini yozing (masalan: 2239)", _kb([[_b("✖️ Bekor", "vz:x")]]))
+        return
+    await _ask_claim_kind(callback, state)
+
+
+@private.message(Claim.order, F.text)
+async def on_claim_order(message: Message, state: FSMContext) -> None:
+    order = logic.order_number(message.text)
+    if order is None:
+        await message.answer("Zakaz raqami 3–6 xonali son bo'lsin, masalan: 2239. Bekor qilish: /bekor")
+        return
+    await state.update_data(order=order)
+    await _ask_claim_kind(message, state)
+
+
+@private.callback_query(F.data.startswith("vz:ck:"))
+async def on_claim_kind(callback: CallbackQuery, state: FSMContext) -> None:
+    key = callback.data.split(":", 2)[2]
+    if await state.get_state() != Claim.kind.state or key not in logic.CLAIM_KIND_LABEL:
+        await callback.answer(STALE)
+        await _drop_markup(callback)
+        return
+    data = await state.get_data()
+    await state.clear()
+    await callback.answer()
+    await _edit(callback, "⏳ Yuborilmoqda…")
+    now = service.utcnow()
+    delivered = await trello.delivered_at(data["order"], now)  # tranzaksiyadan tashqarida (tarmoq)
+    async with async_session() as session:
+        emp = await service.employee_by_tg(session, callback.from_user.id)
+        if emp is None or not await service.is_installer(session, emp):
+            await _edit(callback, "Da'vo yuborilmadi: ruxsat yo'q.")
+            return
+        claim = VazifaClaim(employee_id=emp.id, order_number=data["order"], kind=key, text=data.get("text") or None,
+                            source_chat_id=data["chat_id"], source_message_ids=data["message_ids"],
+                            media=data["media"], delivered_at=delivered, late=logic.claim_late(delivered, now),
+                            created_at=now)
+        session.add(claim)
+        await session.commit()
+        reviewers = [r for r in await service.claim_reviewers(session) if r.id != emp.id]
+    logger.info("da'vo #%s: %s, zakaz %s, kech=%s", claim.id, emp.id, claim.order_number, claim.late)
+    card = claim_card(claim, emp.full_name, await service.packing_summary(claim.order_number))
+    media = [SimpleNamespace(id=0, **m) for m in claim.media]
+    got = []
+    for r in reviewers:
+        if await jobs.copy_or_resend(callback.bot, r.telegram_id, claim.source_chat_id, claim.source_message_ids,
+                                     media) == "blocked":
+            continue
+        if await send(callback.bot, r.telegram_id, card, reply_markup=_claim_kb(claim.id)):
+            got.append(r.full_name)
+    text = (f"✅ Da'vo #{claim.id} (zakaz {claim.order_number}) yuborildi — {escape(_names(got))}. "
+            "Aybdor aniqlangach sizga xabar keladi." if got else
+            f"⚠️ Da'vo #{claim.id} saqlandi, lekin ko'rib chiquvchi botni ochmagan — Bahrom akaga ayting.")
+    if claim.late:
+        text += (f"\n⏰ Dostavkadan {logic.CLAIM_LATE_HOURS} soatdan ko'p o'tgan — kodeks bo'yicha kech da'vo, "
+                 "javobgarlik sizda bo'lishi mumkin.")
+    await _edit(callback, text)
+
+
+async def _claim_for_review(callback: CallbackQuery) -> tuple[Employee, VazifaClaim] | None:
+    async with async_session() as session:
+        emp = await service.employee_by_tg(session, callback.from_user.id)
+        claim = await session.get(VazifaClaim, _tid(callback))
+    if emp is None or emp.role not in service.CLAIM_REVIEWER_ROLES or claim is None:
+        await callback.answer(NO_RIGHT, show_alert=True)
+        return None
+    if claim.status != "new":
+        await callback.answer("Bu da'vo allaqachon ko'rib chiqilgan.", show_alert=True)
+        return None
+    return emp, claim
+
+
+@private.callback_query(F.data.startswith("vz:cv:"))
+async def on_claim_assign(callback: CallbackQuery, state: FSMContext) -> None:
+    got = await _claim_for_review(callback)
+    if got is None:
+        return
+    claim = got[1]
+    async with async_session() as session:
+        who = await session.get(Employee, claim.employee_id)
+    await callback.answer()
+    await state.clear()
+    await state.update_data(
+        mode="new", claim_id=claim.id, chat_id=claim.source_chat_id, message_ids=list(claim.source_message_ids),
+        media=list(claim.media), title=f"Da'vo #{claim.id}: zakaz {claim.order_number} — "
+                                       f"{logic.CLAIM_KIND_LABEL[claim.kind]}",
+        text="\n".join(x for x in (f"Montajchi: {who.full_name}" if who else "", claim.text or "") if x))
+    await _ask_department(callback, state, fresh=True)
+
+
+@private.callback_query(F.data.startswith("vz:cr:"))
+async def on_claim_reject(callback: CallbackQuery, state: FSMContext) -> None:
+    got = await _claim_for_review(callback)
+    if got is None:
+        return
+    await callback.answer()
+    await state.clear()
+    await state.set_state(Claim.reject)
+    await state.update_data(claim_id=got[1].id)
+    await callback.message.answer(f"Da'vo #{got[1].id} — nega asossiz? Sababini yozing (montajchiga boradi).",
+                                  reply_markup=_kb([[_b("✖️ Bekor", "vz:x")]]))
+
+
+@private.message(Claim.reject)
+async def on_claim_reject_reason(message: Message, state: FSMContext) -> None:
+    reason = _reason(message)
+    if reason is None or not message.text:
+        await message.answer(f"Sababini matn bilan yozing ({REASON_MIN}–{REASON_MAX} belgi). Bekor qilish: /bekor")
+        return
+    claim_id = (await state.get_data())["claim_id"]
+    await state.clear()
+    async with async_session() as session:
+        emp = await service.employee_by_tg(session, message.from_user.id)
+        claim = await service.lock_claim(session, claim_id)
+        if emp is None or emp.role not in service.CLAIM_REVIEWER_ROLES or claim is None:
+            await message.answer(NO_RIGHT)
+            return
+        if claim.status != "new":
+            await message.answer(f"Da'vo #{claim_id} allaqachon ko'rib chiqilgan.")
+            return
+        claim.status, claim.reviewer_id, claim.reason, claim.closed_at = "rejected", emp.id, reason, service.utcnow()
+        claimant = await session.get(Employee, claim.employee_id)
+        await session.commit()
+    await message.answer(f"✖️ Da'vo #{claim_id} asossiz deb yopildi.")
+    if claimant and claimant.telegram_id:
+        await send(message.bot, claimant.telegram_id,
+                   f"✖️ Da'vo #{claim_id} (zakaz {claim.order_number}) asossiz deb topildi — "
+                   f"{escape(emp.full_name)}.\nSabab: {escape(reason)}")
+
+
 # --- Catch-all: vazifa yaratish taklifi (ENG OXIRIDA) -------------------------------------------------
 
 @private.message()
@@ -1272,7 +1476,10 @@ async def other(message: Message, state: FSMContext) -> None:
     if (message.text or "").startswith("/"):
         await message.answer("Bunday buyruq yo'q. /vazifalar, /ball, /bekor")
         return
-    if not await _creator(emp):
+    async with async_session() as session:
+        creator = await service.is_creator(session, emp)
+        installer = await service.is_installer(session, emp)
+    if not creator and not installer:
         await message.answer("Vazifani faqat admin, rahbar, sotuvchilar va Ustanovka brigadiri beradi. "
                              "Sizning vazifalaringiz: /vazifalar")
         return
@@ -1288,6 +1495,12 @@ async def other(message: Message, state: FSMContext) -> None:
     await state.set_state(NewTask.ask)
     await state.update_data(mode="new", chat_id=message.chat.id, message_ids=[m.message_id for m in msgs],
                             media=media, text=text)
+    if installer:  # montajchi: obyektdagi kamchilik — da'vo (3-modul)
+        rows = ([[_b("📋 Vazifa", "vz:new:yes")]] if creator else []) + [[_b("⚠️ Da'vo (kamchilik)", "vz:cl")],
+                                                                         [_b("✖️ Yo'q", "vz:new:no")]]
+        await message.answer("Bu vazifami yoki obyektdagi kamchilik (da'vo)?" if creator
+                             else "Obyektdagi kamchilik — da'vo sifatida yuboramizmi?", reply_markup=_kb(rows))
+        return
     await message.answer("Bundan vazifa yaratamizmi?", reply_markup=_ask_kb())
 
 

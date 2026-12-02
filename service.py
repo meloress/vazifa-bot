@@ -11,11 +11,13 @@ Ball (`sync_penalties`) ham faqat qulflangan vazifa bilan chaqiriladi — ikki j
 import logging
 from datetime import date, datetime, timezone
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, or_, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from db import (AppSetting, Brigade, Department, Employee, KpiLog, PenaltyRule, VazifaAssignee, VazifaEvent,
-                VazifaGroup, VazifaMedia, VazifaMember, VazifaPenalty, VazifaSettings, VazifaTask)
+from db import (AppSetting, Brigade, Department, Employee, KpiLog, PenaltyRule, VazifaAssignee, VazifaClaim,
+                VazifaEvent, VazifaGroup, VazifaMedia, VazifaMember, VazifaPenalty, VazifaSettings, VazifaTask,
+                async_session)
 import logic
 from logic import ACCEPTED, CANCELLED, DONE, OPEN_STATUSES, REFUSED, REVIEW, RUNNING_STATUSES, SENT
 
@@ -71,8 +73,11 @@ async def is_creator(session, employee: Employee) -> bool:
     """Vazifa bera oladimi: admin, rahbar, sotuvchi yoki Ustanovka bo'limi brigadiri (2026-11-30)."""
     if employee.role in logic.CREATOR_ROLES:
         return True
-    if employee.role != "brigadier":
-        return False
+    return employee.role == "brigadier" and await is_installer(session, employee)
+
+
+async def is_installer(session, employee: Employee) -> bool:
+    """Ustanovka bo'limi xodimi yoki shu bo'lim brigadiri — montajchi da'vosini yubora oladi (3-modul)."""
     led = select(Brigade.department_id).where(Brigade.brigadier_id == employee.id)
     return await session.scalar(select(Department.id).where(
         func.lower(Department.name) == "ustanovka",
@@ -757,3 +762,39 @@ def scope_filter(scope: set[int] | None):
     if scope is None:
         return None
     return VazifaTask.id.in_(select(VazifaAssignee.task_id).where(VazifaAssignee.employee_id.in_(scope)))
+
+
+# --- Montajchi da'vosi (3-modul, 2026-12-02) -----------------------------------------------------
+
+CLAIM_REVIEWER_ROLES = ("observer", "admin")  # Bahrom (observer) ko'rib chiqadi; admin — zaxira
+
+
+async def claim_reviewers(session) -> list[Employee]:
+    """Da'vo boradiganlar: faol kuzatuvchilar (bugun — Bahrom, Ustanovka boshlig'i); yo'q bo'lsa — adminlar."""
+    rows = list(await session.scalars(select(Employee).where(
+        Employee.role == "observer", Employee.is_active.is_(True), Employee.telegram_id.is_not(None))))
+    return rows or await admins(session)
+
+
+async def lock_claim(session, claim_id: int) -> VazifaClaim | None:
+    return await session.scalar(select(VazifaClaim).where(VazifaClaim.id == claim_id).with_for_update())
+
+
+async def packing_summary(order: str) -> str | None:
+    """Trello botning upakovka jadvallaridan (FAQAT o'qish): kim nechta detal belgilagan. Jadval hali
+    yo'q (migratsiya qilinmagan) yoki zakaz skaner qilinmagan — None."""
+    try:
+        async with async_session() as session:
+            rows = (await session.execute(text(
+                "SELECT o.packed_at, e.full_name, count(*) AS n, bool_or(s.manual) FROM packing_orders o "
+                "JOIN packing_parts p ON p.order_id = o.id JOIN packing_scans s ON s.part_id = p.id "
+                "JOIN employees e ON e.id = s.employee_id WHERE o.order_number = :n "
+                "GROUP BY o.packed_at, e.full_name ORDER BY n DESC"), {"n": order})).all()
+    except DBAPIError:
+        return None
+    if not rows:
+        return None
+    packed = rows[0][0]
+    who = ", ".join(f"{logic.escape(name)} — {n}" for _, name, n, _ in rows)
+    head = f"qadoqlangan {logic.fmt_dt(packed)}" if packed else "hali qadoqlanmagan"
+    return f"📦 Upakovka: {head} · belgilaganlar: {who}" + (" (qo'lda belgilar bor)" if any(r[3] for r in rows) else "")

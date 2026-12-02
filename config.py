@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     database_url: str
     port: int = 8080
     miniapp_base_url: str = ""
+    # Da'vo: dostavka vaqti Trello'dan (faqat O'QISH). Bo'sh bo'lsa — "noma'lum" (trello.py).
+    trello_api_key: str = ""
+    trello_token: str = ""
+    trello_board_id: str = "607fc56f84fe7b68b0b4876f"  # "nazorat trello" (Trello botniki bilan bir xil)
     # Ish qoidalari (rad etish oynasi, muddat tugmalari, eslatmalar, statistika
     # vaqtlari) — bazada (`vazifa_settings`), Mini App → Sozlamalar. TZ.md §9.
 

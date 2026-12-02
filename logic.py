@@ -527,3 +527,53 @@ class Rule:
     max_hours_late: int | None
     score: int
     department_id: int | None = None
+
+
+# --- Montajchi da'vosi (3-modul, 2026-12-02) ---------------------------------------------------
+# Ustanovka bo'limi xodimi obyektdagi kamchilikni yuboradi -> ko'rib chiquvchi (Bahrom, observer)
+# aybdorni tanlaydi -> oddiy vazifa. Kodeks: dostavkadan 3 soat o'tib kelgan da'vo QABUL qilinadi,
+# lekin "kech" deb belgilanadi (foydalanuvchi, 2026-12-02).
+
+CLAIM_KINDS = [("miss", "Detal yo'q"), ("broken", "Singan / shikastlangan"),
+               ("wrong", "Noto'g'ri (o'lcham, rang)"), ("other", "Boshqa")]
+CLAIM_KIND_LABEL = dict(CLAIM_KINDS)
+CLAIM_LATE_HOURS = 3
+# Trello'dagi "Dastafka qilingan" ro'yxati = zakaz obyektga yetkazildi (haqiqiy doska, 2026-12-02).
+DELIVERED_LIST = "dastafka qilingan"
+_ORDER = re.compile(r"(?<!\d)(\d{3,6})(?!\d)")
+
+
+def order_number(text: str | None) -> str | None:
+    """Matndagi birinchi 3–6 xonali son — zakaz raqami ("2239", "AA2239_07.005" -> "2239")."""
+    m = _ORDER.search(text or "")
+    return str(int(m.group(1))) if m else None
+
+
+def delivered_from_actions(actions: list[dict], before: datetime) -> datetime | None:
+    """Trello `updateCard:idList` amallaridan: `before` gacha bo'lgan OXIRGI "Dastafka qilingan"ga ko'chish.
+    Qayta dostavka (ostatka) bo'lsa — eng yangisi."""
+    best = None
+    for a in actions:
+        after = ((a.get("data") or {}).get("listAfter") or {}).get("name", "")
+        if DELIVERED_LIST not in " ".join(after.lower().split()):
+            continue
+        at = datetime.fromisoformat(a["date"].replace("Z", "+00:00"))
+        if at <= before and (best is None or at > best):
+            best = at
+    return best
+
+
+def claim_late(delivered_at: datetime | None, at: datetime) -> bool | None:
+    """None — dostavka vaqti noma'lum; True — 3 soatdan kech (kodeks: javobgar montajchi)."""
+    if delivered_at is None:
+        return None
+    return at - delivered_at > timedelta(hours=CLAIM_LATE_HOURS)
+
+
+def claim_delivery_text(delivered_at: datetime | None, late: bool | None, at: datetime) -> str:
+    if delivered_at is None:
+        return "Dostavka vaqti: noma'lum (Trello'da topilmadi)"
+    gone = int((at - delivered_at).total_seconds() // 60)
+    span = f"{gone // 60} soat {gone % 60} daqiqa" if gone >= 60 else f"{max(gone, 0)} daqiqa"
+    head = f"Dostavka: {fmt_dt(delivered_at)} ({span} oldin)"
+    return head + (f"\n⏰ <b>{CLAIM_LATE_HOURS} soatdan kech</b> — kodeks bo'yicha javobgar montajchi" if late else "")

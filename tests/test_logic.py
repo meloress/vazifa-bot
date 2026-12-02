@@ -214,4 +214,22 @@ for bad in [{"refuse_window_min": 1441}, {"refuse_window_min": True}, {"overdue_
         assert str(exc) == next(iter(bad)), (bad, exc)
 assert check_settings({"stats_times": []}, CUR)["stats_times"] == []
 
+# --- Montajchi da'vosi (3-modul) ---------------------------------------------------------
+from logic import claim_delivery_text, claim_late, delivered_from_actions, order_number  # noqa: E402
+assert order_number("2239 kuxnya, eshik singan") == "2239" and order_number("AA02239_07.005") == "2239"
+assert order_number("12 ta detal") is None and order_number("tel 998901234567") is None and order_number(None) is None
+_t = lambda s: datetime.fromisoformat(s)  # noqa: E731
+acts = [{"date": "2026-12-01T05:00:00.000Z", "data": {"listAfter": {"name": "Dastafka  qilingan"}}},
+        {"date": "2026-12-01T03:00:00.000Z", "data": {"listAfter": {"name": "Dostavka qilinishi kerak 24"}}},
+        {"date": "2026-12-03T05:00:00.000Z", "data": {"listAfter": {"name": "Dastafka qilingan"}}},
+        {"date": "2026-11-20T05:00:00.000Z", "data": {"listAfter": {"name": "dastafka qilingan"}}}]
+assert delivered_from_actions(acts, _t("2026-12-02T00:00:00+00:00")) == _t("2026-12-01T05:00:00+00:00")
+assert delivered_from_actions(acts, _t("2026-12-05T00:00:00+00:00")) == _t("2026-12-03T05:00:00+00:00")
+assert delivered_from_actions(acts[1:2], _t("2026-12-05T00:00:00+00:00")) is None
+d = _t("2026-12-01T05:00:00+00:00")
+assert claim_late(d, d + timedelta(hours=3)) is False and claim_late(d, d + timedelta(hours=3, minutes=1)) is True
+assert claim_late(None, d) is None
+assert "kech" in claim_delivery_text(d, True, d + timedelta(hours=4)) and "4 soat 0 daqiqa" in     claim_delivery_text(d, True, d + timedelta(hours=4))
+assert "noma'lum" in claim_delivery_text(None, None, d) and "kech" not in claim_delivery_text(d, False, d)
+
 print("OK")

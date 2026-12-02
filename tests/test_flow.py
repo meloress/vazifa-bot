@@ -222,7 +222,8 @@ async def create(creator_tg, content, dep, pick, preset=0, photo=False, ball=0, 
         await msg(creator_tg, photo=True, caption=content)
     else:
         await msg(creator_tg, text=content)
-    assert fs.texts(creator_tg)[-1] == "Bundan vazifa yaratamizmi?", fs.texts(creator_tg)[-1:]
+    assert fs.texts(creator_tg)[-1] in ("Bundan vazifa yaratamizmi?",  # Ustanovka brigadiri — da'vo tugmasi ham
+                                        "Bu vazifami yoki obyektdagi kamchilik (da'vo)?"), fs.texts(creator_tg)[-1:]
     await cb(creator_tg, "vz:new:yes")
     await cb(creator_tg, f"vz:dep:{dep}")
     await cb(creator_tg, pick)

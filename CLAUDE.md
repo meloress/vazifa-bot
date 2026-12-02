@@ -31,6 +31,7 @@ python tests/test_logic.py      # bazasiz tekshiruv -> OK
 set TEST_DATABASE_URL=postgresql://postgres:@127.0.0.1:PORT/vz_test
 python tests/test_flow.py       # uchidan-uchigacha (lokal Postgres) -> test_flow: OK
 python tests/test_scenarios.py  # chekka holatlar, ruxsatlar, sozlamalar, guruh -> test_scenarios: OK
+python tests/test_claims.py     # montajchi da'vosi (3-modul) -> test_claims: OK
 node --check public/js/app.js
 ```
 
@@ -51,6 +52,7 @@ APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u prod
 | `service.py` | baza so'rovlari (commit — chaqiruvchida) |
 | `handlers.py` | chat; catch-all `other` har doim ENG OXIRIDA |
 | `jobs.py` | `tick` (5 daq), statistika cron'lari |
+| `trello.py` | da'vo uchun dostavka vaqti — Trello'dan FAQAT o'qish (TZ §12a) |
 | `webapp.py` | Mini App API; har endpoint huquqni o'zi tekshiradi |
 | `public/` | Mini App (dizayn Trello/Checklist bilan bir xil) |
 
@@ -61,6 +63,7 @@ APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u prod
   `railway deployment list --service Vazifa-bot --json`.
 - Variables: `BOT_TOKEN` (foydalanuvchi qo'yadi — hozir TEST bot @tramplin5_bot), `DATABASE_URL` =
   `${{Postgres-uhIt.DATABASE_URL}}` (Trello bazasi — **Postgres-uhIt**), `MINIAPP_BASE_URL` = domen.
+  Da'vo (TZ §12a) uchun yana `TRELLO_API_KEY`, `TRELLO_TOKEN` (Trello botnikidek; bo'lmasa dostavka vaqti "noma'lum").
 - `railway.json` YO'Q (Config as Code 2026-12-01 dan eskirgan): Railpack o'zi `python main.py` ni topadi,
   Python — `.python-version` (3.11). Railway CLI 4.x loyihani ko'rmaydi — 5.x kerak.
 - Bitta token bir vaqtda faqat bitta joyda: Railway'da ishlab tursa, lokal `python main.py` YOQILMAYDI

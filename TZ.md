@@ -699,6 +699,23 @@ Alohida ustun kerak bo'lsa — `test_daily_report.py` (40 belgi kenglik) bilan b
 
 ---
 
+## 12a. Montajchi da'vosi (3-modul, 2026-12-02 — foydalanuvchi qarori)
+
+- **Kim yuboradi:** Ustanovka bo'limi xodimi yoki shu bo'lim brigadiri (`service.is_installer`). Foto/video/matn
+  yuboradi -> "⚠️ Da'vo (kamchilik)" (brigadirda "📋 Vazifa" tugmasi ham bor) -> zakaz raqami (matnda bo'lmasa
+  so'raladi) -> turi: Detal yo'q / Singan / Noto'g'ri / Boshqa. Jadval `vazifa_claims`.
+- **Kimga boradi:** faol kuzatuvchilar (bugun — Bahrom, Ustanovka boshlig'i); yo'q bo'lsa — adminlar
+  (`service.claim_reviewers`). Kartada: dostavka vaqti, upakovkada kim nechta detal belgilagan
+  (Trello botning `packing_*` jadvallari, faqat o'qish; jadval yo'q bo'lsa "ma'lumot yo'q").
+- **Aybdorni Bahrom tanlaydi:** "🧑‍🔧 Aybdorga vazifa" -> oddiy yaratish qadamlari (bo'lim, ijrochi, muddat,
+  jarima), nomi "Da'vo #N: zakaz X — tur", da'vo fotosi bilan. "📢 Barchaga" yo'q. Yoki "✖️ Asossiz" + sabab ->
+  montajchiga. Ikkalasi ham da'voni qulflab (`FOR UPDATE`) tekshiradi — ikki marta hal qilinmaydi.
+- **Kodeks, 3 soat qoidasi:** dostavka vaqti — Trello'da zakaz kartasining (korpus + FASAD) "Dastafka qilingan"ga
+  oxirgi ko'chishi (`trello.py`, faqat o'qish; `TRELLO_API_KEY`/`TRELLO_TOKEN` kerak). 3 soatdan kech bo'lsa da'vo
+  **qabul qilinadi**, lekin "kech — javobgar montajchi" deb belgilanadi (`late`). Kalit yo'q yoki topilmasa —
+  "noma'lum", da'vo baribir boradi.
+- Test: `tests/test_claims.py` (sabotaj bilan), `tests/test_logic.py` (raqam, dostavka, 3 soat).
+
 ## 13. Ochiq savollar (javobsiz kod yozilmaydi; standart — faqat foydalanuvchi rozi bo'lsa)
 
 | # | Savol | Standart taklif | Bosqich |

@@ -268,8 +268,33 @@ class VazifaSettings(Base):
     last_stats_key: Mapped[str | None] = mapped_column(String(16))
 
 
+class VazifaClaim(Base):
+    """Montajchi da'vosi (3-modul, 2026-12-02): obyektdagi kamchilik. Ko'rib chiquvchi (observer —
+    Bahrom) aybdorni tanlaydi -> oddiy vazifa (`task_id`) yoki asossiz deb yopadi (`reason`).
+    `late` — kodeksning 3 soat qoidasi (NULL — dostavka vaqti noma'lum)."""
+
+    __tablename__ = "vazifa_claims"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    order_number: Mapped[str] = mapped_column(String(10), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # logic.CLAIM_KINDS
+    text: Mapped[str | None] = mapped_column(Text)
+    source_chat_id: Mapped[int] = mapped_column(BigInteger)
+    source_message_ids: Mapped[list[int]] = mapped_column(ARRAY(Integer), default=list, server_default="{}")
+    media: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]")  # handlers.media_of shakli
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    late: Mapped[bool | None] = mapped_column(Boolean)
+    status: Mapped[str] = mapped_column(String(20), default="new", server_default="new")  # new|assigned|rejected
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"))
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("vazifa_tasks.id", ondelete="SET NULL"))
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _now_col()
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 OWN_TABLES = [m.__table__ for m in (VazifaTask, VazifaAssignee, VazifaEvent, VazifaMedia, VazifaPenalty,
-                                    VazifaGroup, VazifaMember, VazifaSettings)]
+                                    VazifaGroup, VazifaMember, VazifaSettings, VazifaClaim)]
 
 # create_all mavjud jadvalga ustun qo'shmaydi — keyin qo'shilgan ustunlar shu yerga
 # (idempotent: "ADD COLUMN IF NOT EXISTS ..."), Checklist botdagi kabi.

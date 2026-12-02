@@ -682,7 +682,8 @@ async def main():
     assert who_can == {1: True, 2: True, 3: False, 4: False, 5: False, 9: True, 36: True}, who_can
     for tg in (108, 136):  # sotuvchi, Ustanovka brigadiri — beradi, lekin "Barchaga" yo'q
         await msg(tg, text=f"Vazifa {tg}")
-        assert fs.texts(tg)[-1] == "Bundan vazifa yaratamizmi?", (tg, fs.texts(tg)[-1:])
+        assert fs.texts(tg)[-1] == ("Bu vazifami yoki obyektdagi kamchilik (da'vo)?" if tg == 136  # da'vo ham (3-modul)
+                                    else "Bundan vazifa yaratamizmi?"), (tg, fs.texts(tg)[-1:])
         await cb(tg, "vz:new:yes")
         assert "vz:dep:all" not in fs.buttons(tg) and "vz:dep:kroy" in fs.buttons(tg)
         fs.clear()
