@@ -17,6 +17,7 @@ import mimetypes
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qsl
 
 from aiogram.exceptions import TelegramBadRequest
@@ -36,6 +37,17 @@ PUBLIC = Path(__file__).resolve().parent / "public"
 INIT_DATA_MAX_AGE = 24 * 3600
 MAX_FILE = 20 * 1024 * 1024  # Bot API getFile chegarasi
 LIST_LIMIT = 300
+# Web panel -> bot (2026-12-07, Trello botdagi `miniapp/internal.py` kabi): faqat `/api/internal/*`
+# yo'llari, Mini App'ning O'SHA handlerlari "Web panel" nomidan ishlaydi. Kalit DATABASE_URL'dan —
+# u barcha servislarda bir xil, uni bilgan odam baribir bazaga to'g'ridan-to'g'ri yoza oladi.
+INTERNAL_HEADER = "X-Internal-Key"
+PANEL = SimpleNamespace(id=None, role="admin", full_name="Web panel")
+
+
+def internal_key(secret: str) -> str:
+    return hmac.new(secret.encode(), b"melores-internal-api", hashlib.sha256).hexdigest()
+
+
 KIND_LABELS = {"direct": "Ijrochi", "brigadier": "Brigadir", "delegated": "Brigadir bergan"}
 STATUS_FILTERS = {"open": None, "overdue": None, "review": (REVIEW,), "refused": (REFUSED,),
                   "done": (logic.DONE,), "cancelled": (logic.CANCELLED,)}
@@ -57,6 +69,12 @@ def verify_init_data(init_data: str, bot_token: str, now: float | None = None) -
 @web.middleware
 async def auth(request: web.Request, handler):
     if not request.path.startswith("/api/"):
+        return await handler(request)
+    if request.path.startswith("/api/internal/"):
+        given = request.headers.get(INTERNAL_HEADER, "")
+        if not settings.database_url or not hmac.compare_digest(given, internal_key(settings.database_url)):
+            return web.json_response({"error": "forbidden"}, status=403)
+        request["me"] = PANEL
         return await handler(request)
     try:
         telegram_id = verify_init_data(request.headers.get("X-Telegram-Init-Data", ""), settings.bot_token)
@@ -299,7 +317,7 @@ async def task_detail(request):
             "ball": None if hidden else scores.get((task.id, r.employee_id), 0.0),
         } for r in rows if scope is None or r.employee_id in scope or r.removed_at is None],
         "media": [{"id": m.id, "purpose": m.purpose, "file_type": m.file_type} for m in media],
-        "events": [{"at_text": fmt_dt(e.at), "actor": who.get(e.actor_id, "Tizim") if e.actor_id else "Tizim",
+        "events": [{"at_text": fmt_dt(e.at), "actor": who.get(e.actor_id, "Tizim") if e.actor_id else (e.data or {}).get("by") or "Tizim",
                     "text": _event_text(e, who)} for e in events],
         "penalties": [] if hidden else [{
             "id": p.id, "employee": who.get(p.employee_id, "?"), "month": logic.month_label(p.month),
@@ -479,6 +497,7 @@ async def stats(request):
 
 
 @routes.post("/api/penalties/{id:\\d+}/cancel")
+@routes.post("/api/internal/penalties/{id:\\d+}/cancel")  # web panel
 async def cancel_penalty(request):
     """Faqat admin (TZ §7.7). kpi_logs'dan o'chiriladi, oylik kuni qayta hisoblanadi, xodimga xabar."""
     _admin(request)
@@ -489,7 +508,7 @@ async def cancel_penalty(request):
             raise _err(404, "not_found")
         task = await service.lock_task(session, row.task_id)  # sync_penalties bilan bir vaqtda emas
         await session.refresh(row)
-        if row.cancelled_at is not None or row.score >= 0:
+        if row.cancelled_at is not None or (row.score >= 0 and not row.amount):  # faqat summali ham bekor bo'ladi
             raise _err(409, "nothing_to_cancel")
         await service.cancel_penalty(session, row, me_)
         await session.commit()

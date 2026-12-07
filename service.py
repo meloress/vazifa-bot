@@ -679,7 +679,8 @@ async def cancel_penalty(session, row: VazifaPenalty, by: Employee, now: datetim
     row.kpi_log_id = None
     row.cancelled_by, row.cancelled_at = by.id, now
     add_event(session, row.task_id, by.id, "penalty_cancelled",
-              data={"employee_id": row.employee_id, "score": row.score, "month": row.month.isoformat()}, at=now)
+              data={"employee_id": row.employee_id, "score": row.score, "month": row.month.isoformat(),
+                    "by": by.full_name}, at=now)
     await session.flush()
     return await recompute_payment_date(session, row.employee_id, now)
 

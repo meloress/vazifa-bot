@@ -28,6 +28,7 @@ pip install -r requirements.txt
 copy .env.example .env          # BOT_TOKEN (test bot!), DATABASE_URL, MINIAPP_BASE_URL
 python main.py
 python tests/test_logic.py      # bazasiz tekshiruv -> OK
+python tests/test_internal.py   # web panel -> /api/internal/* kalit (DATABASE_URL HMAC) -> test_internal: OK
 set TEST_DATABASE_URL=postgresql://postgres:@127.0.0.1:PORT/vz_test
 python tests/test_flow.py       # uchidan-uchigacha (lokal Postgres) -> test_flow: OK
 python tests/test_scenarios.py  # chekka holatlar, ruxsatlar, sozlamalar, guruh -> test_scenarios: OK
@@ -78,3 +79,13 @@ APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u prod
 - Telegram WebView statikni keshlaydi — `no_cache` middleware bor; statik o'zgarsa `index.html` dagi `?v=` ni yangilang.
 - `<img src>` initData sarlavhasini yubormaydi — media `fetch` + `createObjectURL` bilan (TZ §10.4).
 - Railway auto-deploy ba'zan ishlamay qoladi — push'dan keyin deploy hash'ini tekshiring.
+
+## Web panel -> bot (2026-12-07)
+
+Trello bot repo'sidagi web panel (`web/src/routes/manage.js`) jarimani bekor qilishni shu botning
+O'Z handleri orqali qiladi: `POST /api/internal/penalties/{id}/cancel` = Mini App'ning
+`/api/penalties/{id}/cancel` handleri, "Web panel" nomli soxta admin bilan (event `data.by`).
+Kalit: `X-Internal-Key` = HMAC-SHA256(DATABASE_URL, "melores-internal-api") — DATABASE_URL hamma
+servisda bir xil, uni bilgan odam baribir bazaga yoza oladi, yangi Railway o'zgaruvchisi kerak emas.
+`/api/internal/` ostiga faqat ruxsat etilgan yo'llar qo'shiladi (`tests/test_internal.py` ro'yxatni
+qotiradi). Faqat summali (ball 0) jarima ham bekor qilinadi (oldin 409 edi).
