@@ -720,6 +720,24 @@ Alohida ustun kerak bo'lsa — `test_daily_report.py` (40 belgi kenglik) bilan b
   "noma'lum", da'vo baribir boradi.
 - Test: `tests/test_claims.py` (sabotaj bilan), `tests/test_logic.py` (raqam, dostavka, 3 soat).
 
+## 12b. Ustanovka brigadirining bahosi (3-modul, 2026-12-09 — foydalanuvchi qarori)
+
+- Ovozli xabar: oxirida brigadirdan otziv — "100% zo'r, e'tirozsiz" (+500 so'm/kv.m) yoki defekt (jarima).
+  Foydalanuvchi tanlovi: **baho yig'iladi, pul keyin** (tariflar qismi).
+- **Qachon:** `jobs.ask_ratings` (10 daqiqa) doskaning oxirgi 24 soatdagi `updateCard:idList` amallarini o'qiydi
+  (`trello.list_moves`). Karta brigada ro'yxatidan ("Mirodilla ustanovka", "Olim brigada" — nomida "ustanovka"
+  yoki "brigada", "stop" emas) chiqib, boshqa brigada yoki stop ro'yxatiga EMAS, keyingi ro'yxatga o'tsa — ustanovka
+  tugadi (`logic.finished_installs`).
+- **Kimga:** Ustanovka bo'limining faol brigadiri (`service.install_brigadiers`), ismidagi 4+ harfli so'z ro'yxat
+  nomida bo'lsa va bu FAQAT BITTA brigadirga mos kelsa (Trello botning "Kim" qoidasi). Ikki "Abdulloh" — so'ralmaydi.
+  Telegrami yo'q brigadir — so'ralmaydi.
+- **Bir marta:** `vazifa_ratings` unique (zakaz, brigadir) + `ON CONFLICT DO NOTHING ... RETURNING` — faqat yangi
+  yozilganiga xabar (ikki jarayon bo'lsa ham). Korpus + FASAD kartasi — bitta savol.
+- **Javob** (`vz:rt:ok|defect:<id>`): faqat o'sha brigadir, bir marta (`UPDATE ... answer IS NULL`). "Kamchilik bor"
+  — rasm/video bilan da'vo yuborishni so'raydi (§12a oqimi).
+- Web panel: Montaj da'volari → "Brigadir bahosi" (Trello reposi `summarizeRatings`).
+- Test: `tests/test_logic.py` (ro'yxat, brigadir, tugash), `tests/test_ratings.py` (lokal Postgres; sabotaj bilan).
+
 ## 13. Ochiq savollar (javobsiz kod yozilmaydi; standart — faqat foydalanuvchi rozi bo'lsa)
 
 | # | Savol | Standart taklif | Bosqich |

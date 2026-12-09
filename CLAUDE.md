@@ -33,6 +33,7 @@ set TEST_DATABASE_URL=postgresql://postgres:@127.0.0.1:PORT/vz_test
 python tests/test_flow.py       # uchidan-uchigacha (lokal Postgres) -> test_flow: OK
 python tests/test_scenarios.py  # chekka holatlar, ruxsatlar, sozlamalar, guruh -> test_scenarios: OK
 python tests/test_claims.py     # montajchi da'vosi (3-modul) -> test_claims: OK
+python tests/test_ratings.py    # ustanovka brigadirining bahosi (TZ §12b) -> test_ratings: OK
 node --check public/js/app.js
 ```
 
@@ -53,7 +54,7 @@ APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u prod
 | `service.py` | baza so'rovlari (commit — chaqiruvchida) |
 | `handlers.py` | chat; catch-all `other` har doim ENG OXIRIDA |
 | `jobs.py` | `tick` (5 daq), statistika cron'lari |
-| `trello.py` | da'vo uchun dostavka vaqti — Trello'dan FAQAT o'qish (TZ §12a) |
+| `trello.py` | da'vo uchun dostavka vaqti, brigadir bahosi uchun ro'yxat ko'chishlari — Trello'dan FAQAT o'qish (TZ §12a/§12b) |
 | `webapp.py` | Mini App API; har endpoint huquqni o'zi tekshiradi |
 | `public/` | Mini App (dizayn Trello/Checklist bilan bir xil) |
 

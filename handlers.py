@@ -20,11 +20,11 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, Message,
                            ReplyKeyboardMarkup, ReplyKeyboardRemove, WebAppInfo)
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from config import settings
-from db import Employee, VazifaAssignee, VazifaClaim, VazifaTask, async_session
+from db import Employee, VazifaAssignee, VazifaClaim, VazifaRating, VazifaTask, async_session
 import jobs
 from jobs import (assignee_kb, controls_kb, edit_markup, notify_group, refused_kb, review_kb, send, send_msg)
 import logic
@@ -95,6 +95,7 @@ class Claim(StatesGroup):
 #   vz:ap:<task>   vz:back:<task> vz:cn:<task>  vz:re:<task>  vz:chd:<task>  (topshirgan odam / admin)
 #   vz:gl:<bo'lim|0>                                                       (guruhni ulash)
 #   vz:cl  vz:ck:<tur> (montajchi)   vz:cv:<da'vo>  vz:cr:<da'vo> (ko'rib chiquvchi)        (da'vo, 3-modul)
+#   vz:rt:ok|defect:<baho>  (ustanovka brigadiri — zakaz bahosi, 2026-12-09)
 
 
 def _b(text: str, data: str) -> InlineKeyboardButton:
@@ -1403,6 +1404,36 @@ async def _claim_for_review(callback: CallbackQuery) -> tuple[Employee, VazifaCl
         await callback.answer("Bu da'vo allaqachon ko'rib chiqilgan.", show_alert=True)
         return None
     return emp, claim
+
+
+@private.callback_query(F.data.startswith("vz:rt:"))
+async def on_rating(callback: CallbackQuery) -> None:
+    """Brigadir bahosi: faqat savol yuborilgan brigadirning o'zi, faqat bir marta (UPDATE ... answer IS NULL)."""
+    _, _, answer, rid = callback.data.split(":")
+    if answer not in logic.RATING_ANSWERS:
+        await callback.answer(STALE)
+        return
+    emp = await _me(callback.from_user.id)
+    async with async_session() as session:
+        row = (await session.execute(update(VazifaRating).where(
+            VazifaRating.id == int(rid), VazifaRating.brigadier_id == (emp.id if emp else -1),
+            VazifaRating.answer.is_(None)).values(answer=answer, answered_at=service.utcnow()).returning(
+            VazifaRating.order_number))).first()
+        await session.commit()
+        rating = await session.get(VazifaRating, int(rid)) if row is None else None
+    if row is None:
+        await callback.answer("Bu zakazga baho allaqachon qo'yilgan." if rating and emp and rating.brigadier_id == emp.id
+                              else NO_RIGHT, show_alert=True)
+        await _drop_markup(callback)
+        return
+    order = row[0]
+    await callback.answer()
+    logger.info("brigadir bahosi: %s zakaz %s — %s", emp.id, order, answer)
+    text = f"{callback.message.html_text}\n\n<b>Javobingiz:</b> {logic.RATING_ANSWERS[answer]}"
+    if answer == "defect":
+        text += (f"\n\nKamchilikni <b>rasm yoki video</b> bilan shu chatga yuboring (izohga {escape(order)} deb "
+                 "yozing), keyin «⚠️ Da'vo» tugmasini bosing — Bahrom akaga boradi.")
+    await _edit(callback, text)
 
 
 @private.callback_query(F.data.startswith("vz:cv:"))

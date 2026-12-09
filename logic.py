@@ -595,3 +595,60 @@ def claim_delivery_text(delivered_at: datetime | None, late: bool | None, at: da
     span = f"{gone // 60} soat {gone % 60} daqiqa" if gone >= 60 else f"{max(gone, 0)} daqiqa"
     head = f"Dostavka: {fmt_dt(delivered_at)} ({span} oldin)"
     return head + (f"\n⏰ <b>{CLAIM_LATE_HOURS} soatdan kech</b> — kodeks bo'yicha javobgar montajchi" if late else "")
+
+
+# --- Ustanovka brigadirining bahosi (3-modul, foydalanuvchi 2026-12-09) -------------------------
+# Ovozli xabar: oxirida brigadirdan otziv — "100% zo'r, e'tirozsiz" yoki kamchilik. Pul (+500 so'm/kv.m)
+# tariflar bilan keyin; hozir faqat baho yig'iladi. Qaysi brigada o'rnatgani — Trello'dagi brigada ro'yxati
+# nomidagi ism ("Mirodilla ustanovka", "Olim brigada"; Trello botning order_template "Kim" qoidasi bilan bir
+# xil). Karta brigada ro'yxatidan boshqa (stop emas, boshqa brigada emas) ro'yxatga o'tsa — ish tugadi.
+
+RATING_ANSWERS = {"ok": "✅ 100% zo'r, e'tirozsiz", "defect": "⚠️ Kamchilik bor"}
+_INSTALL_WORDS = ("ustanovka", "brigada")
+_WORD = re.compile(r"[a-zа-яё'ʻ’]+", re.I)
+
+
+def _norm(name: str | None) -> str:
+    return " ".join((name or "").lower().replace("ʻ", "'").replace("’", "'").split())
+
+
+def is_install_list(name: str | None) -> bool:
+    """Brigada ishlayotgan ro'yxat (stop emas): "Mirodilla ustanovka", "Olim brigada", "ustanovka ishlanvotti"."""
+    n = _norm(name)
+    return any(w in n for w in _INSTALL_WORDS) and "stop" not in n
+
+
+def brigadier_for_list(list_name: str | None, brigadiers: list[tuple[int, str]]) -> int | None:
+    """Ro'yxat nomidagi ism (4+ harf) faqat BITTA brigadirning ismiga mos kelsa — uning id'si. Ikkitasiga mos
+    ("Abdulloh") yoki hech kimga — None (savol yuborilmaydi, taxmin qilinmaydi)."""
+    words = {w for w in _WORD.findall(_norm(list_name)) if len(w) >= 4} - set(_INSTALL_WORDS)
+    hits = [bid for bid, full in brigadiers if words & {w for w in _WORD.findall(_norm(full)) if len(w) >= 4}]
+    return hits[0] if len(hits) == 1 else None
+
+
+def finished_installs(actions: list[dict], brigadiers: list[tuple[int, str]]) -> list[dict]:
+    """Trello `updateCard:idList` amallaridan tugagan ustanovkalar: karta brigadir ro'yxatidan chiqib, boshqa
+    brigada / stop ro'yxatiga EMAS, keyingi ro'yxatga o'tgan. Zakaz raqami — karta nomidagi birinchi son.
+    Bir zakaz + bir brigadir — bitta yozuv (korpus + FASAD kartasi ikkalasi ham chiqadi), eng oldingi vaqt."""
+    out: dict[tuple[str, int], dict] = {}
+    for a in actions:
+        data = a.get("data") or {}
+        before = (data.get("listBefore") or {}).get("name")
+        after = _norm((data.get("listAfter") or {}).get("name"))
+        if not is_install_list(before) or is_install_list(after) or "stop" in after:
+            continue
+        number = order_number((data.get("card") or {}).get("name"))
+        bid = brigadier_for_list(before, brigadiers)
+        if number is None or bid is None:
+            continue
+        at = datetime.fromisoformat(a["date"].replace("Z", "+00:00"))
+        key = (number, bid)
+        if key not in out or at < out[key]["at"]:
+            out[key] = {"order_number": number, "card_name": " ".join(data["card"]["name"].split())[:200],
+                        "brigadier_id": bid, "list_name": before, "at": at}
+    return sorted(out.values(), key=lambda r: r["at"])
+
+
+def rating_question(order: str, card_name: str) -> str:
+    return (f"🏠 <b>{escape(order)}-zakaz</b> ustanovkasi tugadi.\n{escape(card_name)}\n\n"
+            "Hammasi joyidami? Bitta tugmani bosing.")

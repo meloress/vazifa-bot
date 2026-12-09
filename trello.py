@@ -42,3 +42,19 @@ async def delivered_at(order: str, before: datetime) -> datetime | None:
         logger.exception("Trello: %s dostavka vaqti o'qilmadi", order)
         return None
     return logic.delivered_from_actions(actions, before)
+
+
+async def list_moves(since: datetime) -> list[dict] | None:
+    """Doskadagi `since` dan keyingi ro'yxat ko'chishlari (brigadir bahosi, 2026-12-09). None — o'qilmadi."""
+    if not (settings.trello_api_key and settings.trello_token):
+        return None
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as http:
+            async with http.get(f"{API}/boards/{settings.trello_board_id}/actions", params={
+                    "key": settings.trello_api_key, "token": settings.trello_token, "filter": "updateCard:idList",
+                    "fields": "date,data", "since": since.isoformat(), "limit": 1000}) as r:
+                r.raise_for_status()
+                return await r.json()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        logger.exception("Trello: ro'yxat ko'chishlari o'qilmadi")
+        return None

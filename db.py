@@ -293,8 +293,27 @@ class VazifaClaim(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+
+class VazifaRating(Base):
+    """Ustanovka brigadirining bahosi (3-modul, 2026-12-09): brigada ro'yxatidan chiqqan zakaz uchun brigadirga
+    savol (`jobs.ask_ratings`). answer: NULL (javob yo'q) | ok | defect. Pul (+500 so'm/kv.m) — tariflar bilan keyin."""
+
+    __tablename__ = "vazifa_ratings"
+    __table_args__ = (UniqueConstraint("order_number", "brigadier_id", name="uq_vazifa_ratings_order_brigadier"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_number: Mapped[str] = mapped_column(String(10), index=True)
+    card_name: Mapped[str | None] = mapped_column(String(200))
+    list_name: Mapped[str | None] = mapped_column(String(200))
+    brigadier_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # Trello'da ro'yxatdan chiqqan payt
+    asked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # NULL — yuborilmadi (bot ochilmagan)
+    answer: Mapped[str | None] = mapped_column(String(10))
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _now_col()
+
 OWN_TABLES = [m.__table__ for m in (VazifaTask, VazifaAssignee, VazifaEvent, VazifaMedia, VazifaPenalty,
-                                    VazifaGroup, VazifaMember, VazifaSettings, VazifaClaim)]
+                                    VazifaGroup, VazifaMember, VazifaSettings, VazifaClaim, VazifaRating)]
 
 # create_all mavjud jadvalga ustun qo'shmaydi — keyin qo'shilgan ustunlar shu yerga
 # (idempotent: "ADD COLUMN IF NOT EXISTS ..."), Checklist botdagi kabi.

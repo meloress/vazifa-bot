@@ -236,4 +236,38 @@ assert claim_late(None, d) is None
 assert "kech" in claim_delivery_text(d, True, d + timedelta(hours=4)) and "4 soat 0 daqiqa" in     claim_delivery_text(d, True, d + timedelta(hours=4))
 assert "noma'lum" in claim_delivery_text(None, None, d) and "kech" not in claim_delivery_text(d, False, d)
 
+# --- Ustanovka brigadirining bahosi (2026-12-09) ------------------------------------------------
+from logic import brigadier_for_list, finished_installs, is_install_list  # noqa: E402
+
+BR = [(21, "Mirodilla Karimov"), (22, "Olim Po'latov"), (23, "Abdulloh Qosimov"), (24, "Abdulloh Rahimov")]
+assert is_install_list("Mirodilla ustanovka") and is_install_list("Olim brigada")
+assert not is_install_list("ustanovka stop") and not is_install_list("Dastafka qilingan")
+assert brigadier_for_list("Mirodilla ustanovka", BR) == 21
+assert brigadier_for_list("OLIM BRIGADA 48 soat", BR) == 22
+assert brigadier_for_list("Abdulloh brigada", BR) is None  # ikki Abdulloh — taxmin qilinmaydi
+assert brigadier_for_list("ustanovka ishlanvotti", BR) is None
+
+
+def mv(card, before, after, at):
+    return {"date": at, "data": {"card": {"name": card}, "listBefore": {"name": before},
+                                 "listAfter": {"name": after}}}
+
+
+acts = [
+    mv("2645 Anvar aka Chilonzor kuxnya", "Mirodilla ustanovka", "yopilgan zakazlar(punkti kop zakazlar)",
+       "2026-12-09T10:00:00.000Z"),
+    mv("FASAD 2645 Anvar aka", "Mirodilla ustanovka", "yopilgan zakazlar(punkti kop zakazlar)",
+       "2026-12-09T09:00:00.000Z"),                                                     # bir zakaz — bitta yozuv
+    mv("2646 Bobur aka", "Olim brigada", "ustanovka stop", "2026-12-09T09:00:00.000Z"),    # pauza — tugamagan
+    mv("2647 Sardor aka", "Olim brigada", "Mirodilla ustanovka", "2026-12-09T09:00:00.000Z"),  # boshqa brigadaga
+    mv("2648 Ali aka", "Dastafka qilingan", "Olim brigada", "2026-12-09T09:00:00.000Z"),   # endi boshlandi
+    mv("2649 Vali aka", "Abdulloh brigada", "yopilgan zakazlar", "2026-12-09T09:00:00.000Z"),  # noaniq brigadir
+    mv("Raqamsiz karta", "Olim brigada", "yopilgan zakazlar", "2026-12-09T09:00:00.000Z"),
+    mv("2650 Hasan aka", "Olim brigada", "Jasurda pul olinishi", "2026-12-09T11:00:00.000Z"),
+]
+got = finished_installs(acts, BR)
+assert [(r["order_number"], r["brigadier_id"]) for r in got] == [("2645", 21), ("2650", 22)], got
+assert got[0]["at"] == datetime(2026, 12, 9, 9, tzinfo=timezone.utc) and got[0]["card_name"] == "FASAD 2645 Anvar aka"
+assert finished_installs([], BR) == [] and finished_installs(acts, []) == []
+
 print("OK")

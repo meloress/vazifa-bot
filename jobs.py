@@ -25,12 +25,14 @@ from aiogram.exceptions import (TelegramBadRequest, TelegramForbiddenError, Tele
 from aiogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, MenuButtonDefault, MenuButtonWebApp,
                            Message, WebAppInfo)
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from config import settings
-from db import Employee, VazifaAssignee, VazifaGroup, VazifaTask, async_session
+from db import Employee, VazifaAssignee, VazifaGroup, VazifaRating, VazifaTask, async_session
 import logic
 from logic import ACCEPTED, REFUSED, REVIEW, RUNNING_STATUSES, SENT, escape, fmt_ball, fmt_dt, fmt_left
 import service
+import trello
 
 logger = logging.getLogger(__name__)
 SEND_GAP = 0.05  # Telegram: ~30 xabar/soniya
@@ -394,6 +396,53 @@ async def resend_card(bot: Bot, session, task: VazifaTask, row: VazifaAssignee, 
 def schedule_all(bot: Bot) -> None:
     SCHEDULER.add_job(tick, "interval", minutes=TICK_MINUTES, args=[bot], id="vz-tick",
                       max_instances=1, coalesce=True, next_run_time=datetime.now(logic.TZ) + timedelta(seconds=30))
+    SCHEDULER.add_job(ask_ratings, "interval", minutes=RATING_MINUTES, args=[bot], id="vz-ratings",
+                      max_instances=1, coalesce=True, next_run_time=datetime.now(logic.TZ) + timedelta(minutes=2))
+
+
+RATING_MINUTES = 10
+# Shu oynadagi ko'chishlar o'qiladi; takror savol — vazifa_ratings unique (zakaz, brigadir) to'sadi.
+RATING_LOOKBACK = timedelta(hours=24)
+
+
+def rating_kb(rating_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=logic.RATING_ANSWERS["ok"], callback_data=f"vz:rt:ok:{rating_id}")],
+        [InlineKeyboardButton(text=logic.RATING_ANSWERS["defect"], callback_data=f"vz:rt:defect:{rating_id}")]])
+
+
+async def ask_ratings(bot: Bot) -> int:
+    """Ustanovka tugagan zakaz uchun o'sha brigada brigadiriga savol (3-modul, 2026-12-09). Qaytaradi: yuborilganlar."""
+    now = service.utcnow()
+    async with async_session() as session:
+        brigadiers = [e for e in await service.install_brigadiers(session) if e.telegram_id]
+    if not brigadiers:
+        return 0
+    actions = await trello.list_moves(now - RATING_LOOKBACK)
+    if not actions:
+        return 0
+    installs = logic.finished_installs(actions, [(e.id, e.full_name) for e in brigadiers])
+    if not installs:
+        return 0
+    by_id = {e.id: e for e in brigadiers}
+    async with async_session() as session:
+        # ON CONFLICT: bir zakaz + bir brigadir faqat BIR marta (ikki jarayon bir vaqtda ishlasa ham)
+        new = (await session.execute(pg_insert(VazifaRating).values([
+            {k: r[k] for k in ("order_number", "card_name", "brigadier_id", "list_name")} | {"finished_at": r["at"]}
+            for r in installs]).on_conflict_do_nothing(constraint="uq_vazifa_ratings_order_brigadier").returning(
+            VazifaRating.id, VazifaRating.brigadier_id, VazifaRating.order_number, VazifaRating.card_name))).all()
+        await session.commit()
+    sent = 0
+    for rid, bid, order, card_name in new:
+        if await send(bot, by_id[bid].telegram_id, logic.rating_question(order, card_name or ""),
+                      reply_markup=rating_kb(rid)):
+            sent += 1
+            async with async_session() as session:
+                await session.execute(update(VazifaRating).where(VazifaRating.id == rid).values(asked_at=service.utcnow()))
+                await session.commit()
+    if new:
+        logger.info("brigadir bahosi: %s ta yangi, %s ta yuborildi", len(new), sent)
+    return sent
 
 
 def reschedule_stats(bot: Bot, times: list[str]) -> None:

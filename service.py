@@ -84,6 +84,16 @@ async def is_installer(session, employee: Employee) -> bool:
         or_(Department.id == employee.department_id, Department.id.in_(led))).limit(1)) is not None
 
 
+async def install_brigadiers(session) -> list[Employee]:
+    """Ustanovka bo'limining faol brigadirlari (bo'limi Ustanovka yoki shu bo'limdagi brigadaga rahbar) — baho
+    so'raladiganlar (2026-12-09)."""
+    ust = select(Department.id).where(func.lower(Department.name) == "ustanovka")
+    led = select(Brigade.brigadier_id).where(Brigade.department_id.in_(ust), Brigade.brigadier_id.isnot(None))
+    return list(await session.scalars(select(Employee).where(
+        Employee.is_active.is_(True), Employee.role == "brigadier",
+        or_(Employee.department_id.in_(ust), Employee.id.in_(led))).order_by(Employee.id)))
+
+
 async def everyone(session, except_id: int) -> list[Employee]:
     """"📢 Barchaga": hamma faol xodim (o'zidan tashqari)."""
     return list(await session.scalars(select(Employee).where(Employee.is_active.is_(True), Employee.id != except_id)
