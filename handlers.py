@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 
 from config import settings
 from db import Employee, VazifaAssignee, VazifaClaim, VazifaRating, VazifaTask, async_session
+import actions
 import jobs
 from jobs import (assignee_kb, controls_kb, edit_markup, notify_group, refused_kb, review_kb, send, send_msg)
 import logic
@@ -41,7 +42,7 @@ groups.message.filter(F.chat.type.in_({"group", "supergroup"}))
 logger = logging.getLogger(__name__)
 
 NOT_REGISTERED = "Siz hali ro'yxatdan o'tmagansiz. /start bosing va telefon raqamingizni ulashing."
-NO_RIGHT = "Ruxsat yo'q"
+NO_RIGHT = actions.NO_RIGHT
 STALE = "Bu qadam eskirgan — qaytadan boshlang."
 CONTACT_KB = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="📱 Raqamni ulashish", request_contact=True)]],
                                  resize_keyboard=True, one_time_keyboard=True)
@@ -689,73 +690,39 @@ async def on_submit(callback: CallbackQuery, state: FSMContext) -> None:
     if data["dep"] == "all":
         await _submit_all(callback, data, deadline)
         return
-    claim_id, claimant = data.get("claim_id"), None
-    async with async_session() as session:
-        creator = await service.employee_by_tg(session, callback.from_user.id)
-        target = await session.get(Employee, data["assignee_id"])
-        if creator is None or target is None or not target.is_active or not (
-                await service.is_creator(session, creator)
-                or (claim_id and creator.role in service.CLAIM_REVIEWER_ROLES)):
-            await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q yoki xodim faol emas.")
-            return
-        claim = await service.lock_claim(session, claim_id) if claim_id else None
-        if claim_id and (claim is None or claim.status != "new"):
-            await callback.message.answer(f"Da'vo #{claim_id} allaqachon ko'rib chiqilgan — vazifa yaratilmadi.")
-            return
-        task, row = await service.create_task(
-            session, creator, data.get("dep_id") or target.department_id, data["title"], data.get("text") or None, deadline,
-            data["chat_id"], data["message_ids"], data["media"], target.id, data["kind"],
-            penalty_ball=data["penalty_ball"], penalty_sum=data["penalty_sum"])
-        if claim is not None:
-            claim.status, claim.reviewer_id, claim.task_id, claim.closed_at = "assigned", creator.id, task.id, task.created_at
-            claimant = await session.get(Employee, claim.employee_id)
-        await session.commit()
-        task_id, row_id, name = task.id, row.id, target.full_name
-    if claimant is not None and claimant.telegram_id:
-        await send(callback.bot, claimant.telegram_id,
-                   f"✅ Da'vo #{claim_id} ko'rib chiqildi: vazifa #{task_id} — {escape(name)}.")
-    logger.info("vazifa #%s yaratildi: %s -> %s", task_id, creator.id, target.id)
-    delivered = await jobs.deliver(callback.bot, row_id)
-    async with async_session() as session:
-        task = await session.get(VazifaTask, task_id)
-        dep_name = await service.department_name(session, task.department_id)
-    desc = (task.description or "").strip()
-    jobs.notify_topic(callback.bot, task.creator_id, "\n".join(
-        [f"🆕 <b>Vazifa #{task_id}</b> · {escape(dep_name)}", f"<b>{escape(task.title)}</b>"]
-        + ([escape(desc[:2000])] if desc and desc != task.title.strip() else [])
-        + [f"Ijrochi: {escape(name)}" + (" (brigadir)" if data["kind"] == "brigadier" else ""),
-           f"Muddat: {fmt_dt(deadline)}",
-           f"Jarima (kechiksa): {logic.penalty_label(task.penalty_ball, task.penalty_sum)}"]
-        + ([] if delivered else [f"⚠️ {escape(name)} botni ochmagan — /start bosganda yetib boradi."])),
-        (task.source_chat_id, task.source_message_ids) if data["media"] else None)
-    await callback.message.answer(f"✅ Vazifa #{task_id} yuborildi — {escape(name)}. Muddat: {fmt_dt(deadline)}.",
+    creator = await _me(callback.from_user.id)
+    if creator is None:
+        await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q yoki xodim faol emas.")
+        return
+    try:
+        task, name, _ = await actions.create_one(
+            callback.bot, creator, data.get("dep_id"), data["title"], data.get("text"), deadline, data["chat_id"],
+            data["message_ids"], data["media"], data["assignee_id"], data["kind"], data["penalty_ball"],
+            data["penalty_sum"], claim_id=data.get("claim_id"))
+    except actions.ActionError as exc:
+        await callback.message.answer(str(exc))
+        return
+    await callback.message.answer(f"✅ Vazifa #{task.id} yuborildi — {escape(name)}. Muddat: {fmt_dt(deadline)}.",
                                   parse_mode="HTML", reply_markup=controls_kb(task))
-    notify_group(callback.bot, task.department_id,
-                 f"🆕 #{task_id} {escape(task.title)} → {escape(name)} · muddat {fmt_dt(deadline)}")
 
 
 async def _submit_all(callback: CallbackQuery, data: dict, deadline: datetime) -> None:
     """"📢 Barchaga" (rahbar/admin): har faol xodimga ALOHIDA oddiy vazifa (qabul/rad, isbot, jarima) —
     bitta tranzaksiyada; creator'ga bitta yig'ma xabar, umumiy guruhga bitta e'lon (shovqin bo'lmasin)."""
-    async with async_session() as session:
-        creator = await service.employee_by_tg(session, callback.from_user.id)
-        if creator is None or creator.role not in logic.MANAGER_ROLES:
-            await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q.")
-            return
-        made = []
-        for e in await service.everyone(session, creator.id):
-            task, row = await service.create_task(
-                session, creator, e.department_id, data["title"], data.get("text") or None, deadline,
-                data["chat_id"], data["message_ids"], data["media"], e.id, "direct",
-                penalty_ball=data["penalty_ball"], penalty_sum=data["penalty_sum"])
-            made.append((task.id, row.id, e.full_name))
-        await session.commit()
+    creator = await _me(callback.from_user.id)
+    if creator is None:
+        await callback.message.answer("Vazifa yaratilmadi: ruxsat yo'q.")
+        return
+    try:
+        made, failed = await actions.create_all(
+            callback.bot, creator, data["title"], data.get("text"), deadline, data["chat_id"], data["message_ids"],
+            data["media"], data["penalty_ball"], data["penalty_sum"])
+    except actions.ActionError as exc:
+        await callback.message.answer(str(exc))
+        return
     if not made:
         await callback.message.answer("Faol xodim yo'q — vazifa yaratilmadi.")
         return
-    logger.info("vazifa barchaga: #%s–#%s (%s ta) — %s", made[0][0], made[-1][0], len(made), creator.id)
-    failed = [name for task_id, row_id, name in made
-              if not await jobs.deliver(callback.bot, row_id, notify_creator_on_fail=False)]
     span = f"#{made[0][0]}–#{made[-1][0]}" if len(made) > 1 else f"#{made[0][0]}"
     text = (f"✅ 📢 Barchaga yuborildi: {len(made)} ta vazifa ({span}). Muddat: {fmt_dt(deadline)}.\n"
             "Har biri alohida: tekshiruvga kelganini shu yerda qabul qilasiz; ro'yxat — /vazifalar yoki Mini App.")
@@ -764,8 +731,6 @@ async def _submit_all(callback: CallbackQuery, data: dict, deadline: datetime) -
                  + escape(", ".join(failed)))
     for part in logic.split_text(text):
         await callback.message.answer(part, parse_mode="HTML")
-    notify_group(callback.bot, None, f"📢 {span} {escape(data['title'])} → barchaga ({len(made)} kishi) · "
-                                     f"muddat {fmt_dt(deadline)}")
 
 
 # --- Qabul va rad etish (TZ §6.5) -----------------------------------------------------------------
@@ -1054,37 +1019,15 @@ async def on_approve(callback: CallbackQuery) -> None:
     got = await _manage(callback, (REVIEW,))
     if got is None:
         return
-    emp, _ = got
-    now = service.utcnow()
-    async with async_session() as session:
-        task = await service.lock_task(session, _tid(callback))
-        if not service.approve(session, task, emp.id, now):
-            await callback.answer(logic.already_text(task.status), show_alert=True)
-            await _drop_markup(callback)
-            return
-        await service.sync_penalties(session, task, now)
-        await session.commit()
-        people = (await service.active_map(session, [task.id])).get(task.id, [])
-        hours = await service.late_by_employee(session, task, now)
-        scores = await service.penalty_sums(session, [task.id])
-        amounts = await service.penalty_amounts(session, [task.id])
-        silent = await service.is_silent(session, task.department_id)
+    try:
+        task = await actions.approve(callback.bot, got[0], _tid(callback))
+    except actions.ActionError as exc:
+        await callback.answer(str(exc), show_alert=True)
+        await _drop_markup(callback)
+        return
     await callback.answer("✅ Yopildi")
     await _drop_markup(callback)
     await callback.message.answer(f"✅ #{task.id} qabul qilindi va yopildi.")
-    for a, e in people:
-        got = logic.penalty_text(scores.get((task.id, e.id), 0.0), amounts.get((task.id, e.id), 0))
-        if e.telegram_id:
-            await send(callback.bot, e.telegram_id, f"✅ #{task.id} qabul qilindi."
-                       + (f" Jarima: {got}." if got and not silent else ""))
-    late = max((hours.get(e.id, 0) for a, e in people), default=0)
-    who = ", ".join(e.full_name for a, e in people) or "—"
-    when = f"{late} soat kech" if late else "o'z vaqtida"
-    notify_group(callback.bot, task.department_id, f"✅ #{task.id} yopildi — {escape(who)} ({when})")
-    total = logic.penalty_text(sum(scores.get((task.id, e.id), 0.0) for a, e in people),
-                               sum(amounts.get((task.id, e.id), 0) for a, e in people))
-    jobs.notify_topic(callback.bot, task.creator_id, f"✅ {jobs.tname(task)} yopildi — {escape(who)} ({when})"
-                      + (f" · jarima: {total}" if total else ""))
 
 
 @private.callback_query(F.data.startswith("vz:back:"))
@@ -1125,35 +1068,16 @@ async def on_send_back_reason(message: Message, state: FSMContext) -> None:
                              + f"Endi sababini yozing ({REASON_MIN}–{REASON_MAX} belgi):")
         return
     await state.clear()
-    now = service.utcnow()
-    async with async_session() as session:
-        emp = await service.employee_by_tg(session, message.from_user.id)
-        task = await service.lock_task(session, data["task_id"])
-        if emp is None or not service.can_manage(emp, task):
-            await message.answer(NO_RIGHT)
-            return
-        if not service.send_back(session, task, emp.id, reason, media, message.chat.id, now):
-            await message.answer(logic.already_text(task.status))
-            return
-        await service.sync_penalties(session, task, now)
-        await session.commit()
-        people = (await service.active_map(session, [task.id])).get(task.id, [])
-        for a, e in people:
-            if not e.telegram_id:
-                continue
-            await send(message.bot, e.telegram_id,
-                       f"↩️ #{task.id} qaytarildi.\nSabab: {escape(reason)}\n"
-                       f"Muddat: {fmt_dt(task.deadline)} ({fmt_left(task.deadline, now)})")
-            if media:
-                await jobs.copy_or_resend(message.bot, e.telegram_id, message.chat.id,
-                                          [m["message_id"] for m in media], [])
-            await edit_markup(message.bot, e.telegram_id, a.card_message_id, None)
-            await jobs.resend_card(message.bot, session, task, a, e, "")
-        await session.commit()
+    emp = await _me(message.from_user.id)
+    try:
+        if emp is None:
+            raise actions.ActionError(NO_RIGHT)
+        task = await actions.send_back(message.bot, emp, data["task_id"], reason, media, message.chat.id)
+    except actions.ActionError as exc:
+        await message.answer(str(exc))
+        return
     await edit_markup(message.bot, message.chat.id, data.get("card"), None)
     await message.answer(f"↩️ #{task.id} qaytarildi.", reply_markup=controls_kb(task))
-    jobs.notify_topic(message.bot, task.creator_id, f"↩️ {jobs.tname(task)} qaytarildi. Sabab: {escape(reason)}",
-                      (message.chat.id, [m["message_id"] for m in media]) if media else None)
 
 
 # --- Boshqaruv kartasi: muddat, boshqaga, bekor (TZ §6.7) ----------------------------------------------
@@ -1178,32 +1102,16 @@ async def on_cancel_reason(message: Message, state: FSMContext) -> None:
         return
     data = await state.get_data()
     await state.clear()
-    now = service.utcnow()
-    async with async_session() as session:
-        emp = await service.employee_by_tg(session, message.from_user.id)
-        task = await service.lock_task(session, data["task_id"])
-        if emp is None or not service.can_manage(emp, task):
-            await message.answer(NO_RIGHT)
-            return
-        await service.sync_penalties(session, task, now)  # bekor qilish paytigacha (yozilgan ball qoladi, S9)
-        if not service.cancel_task(session, task, emp.id, reason, now):
-            await message.answer(logic.already_text(task.status))
-            return
-        await session.commit()
-        people = (await service.active_map(session, [task.id])).get(task.id, [])
-        scores = await service.penalty_sums(session, [task.id])
-        amounts = await service.penalty_amounts(session, [task.id])
-        silent = await service.is_silent(session, task.department_id)
+    emp = await _me(message.from_user.id)
+    try:
+        if emp is None:
+            raise actions.ActionError(NO_RIGHT)
+        task = await actions.cancel(message.bot, emp, data["task_id"], reason)
+    except actions.ActionError as exc:
+        await message.answer(str(exc))
+        return
     await edit_markup(message.bot, message.chat.id, data.get("card"), None)
     await message.answer(f"✖️ #{task.id} bekor qilindi.")
-    for a, e in people:
-        await edit_markup(message.bot, e.telegram_id, a.card_message_id, None)
-        got = logic.penalty_text(scores.get((task.id, e.id), 0.0), amounts.get((task.id, e.id), 0))
-        if e.telegram_id:
-            await send(message.bot, e.telegram_id, f"✖️ #{task.id} bekor qilindi. Sabab: {escape(reason)}"
-                       + (f"\nJarima: {got}." if got and not silent else ""))
-    notify_group(message.bot, task.department_id, f"✖️ #{task.id} bekor qilindi — {escape(task.title)}")
-    jobs.notify_topic(message.bot, task.creator_id, f"✖️ {jobs.tname(task)} bekor qilindi. Sabab: {escape(reason)}")
 
 
 @private.callback_query(F.data.startswith("vz:re:"))
@@ -1220,33 +1128,16 @@ async def on_reassign(callback: CallbackQuery, state: FSMContext) -> None:
 async def _do_reassign(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     await state.clear()
-    now = service.utcnow()
-    async with async_session() as session:
-        emp = await service.employee_by_tg(session, callback.from_user.id)
-        task = await service.lock_task(session, data["task_id"])
-        target = await session.get(Employee, data["assignee_id"])
-        if emp is None or task is None or not service.can_manage(emp, task) or target is None or not target.is_active:
-            await _edit(callback, NO_RIGHT)
-            return
-        if any(r.employee_id == target.id for r in await service.active_assignees(session, task.id)):
-            await _edit(callback, f"{escape(target.full_name)} allaqachon #{task.id} ijrochisi.")
-            return
-        row, removed = await service.reassign(session, task, emp.id, target.id, data["kind"], now)
-        if row is None:
-            await _edit(callback, logic.already_text(task.status))
-            return
-        await service.sync_penalties(session, task, now)
-        await session.commit()
-        old = [(r, await session.get(Employee, r.employee_id)) for r in removed]
-    for r, e in old:
-        await edit_markup(callback.bot, e.telegram_id, r.card_message_id, None)
-        if e.telegram_id and r.delivered_at:
-            await send(callback.bot, e.telegram_id, f"#{task.id} boshqa xodimga berildi — endi sizda emas.")
-    await jobs.deliver(callback.bot, row.id)
+    emp = await _me(callback.from_user.id)
+    try:
+        if emp is None:
+            raise actions.ActionError(NO_RIGHT)
+        task, target = await actions.reassign(callback.bot, emp, data["task_id"], data["assignee_id"], data["kind"])
+    except actions.ActionError as exc:
+        await _edit(callback, str(exc))
+        return
     await _edit(callback, f"✅ #{task.id} endi — {escape(target.full_name)}. Muddat: {fmt_dt(task.deadline)}.",
                 controls_kb(task))
-    logger.info("vazifa #%s boshqaga berildi: -> %s (%s)", task.id, target.id, emp.id)
-    jobs.notify_topic(callback.bot, task.creator_id, f"🔁 {jobs.tname(task)} endi — {escape(target.full_name)}")
 
 
 @private.callback_query(F.data.startswith("vz:chd:"))
@@ -1264,25 +1155,16 @@ async def _do_change_deadline(target, state: FSMContext, deadline: datetime) -> 
     data = await state.get_data()
     await state.clear()
     now = service.utcnow()
-    user = target.from_user
     reply = target.message if isinstance(target, CallbackQuery) else target
-    async with async_session() as session:
-        emp = await service.employee_by_tg(session, user.id)
-        task = await service.lock_task(session, data["task_id"])
-        if emp is None or task is None or not service.can_manage(emp, task):
-            await reply.answer(NO_RIGHT)
-            return
-        if service.change_deadline(session, task, emp.id, deadline, now) is None:
-            await reply.answer(logic.already_text(task.status))
-            return
-        await service.sync_penalties(session, task, now)  # uzaytirilsa — joriy oy bali kamayadi (S8)
-        await session.commit()
-        people = (await service.active_map(session, [task.id])).get(task.id, [])
-    for a, e in people:
-        if e.telegram_id and a.delivered_at:
-            await send(reply.bot, e.telegram_id, f"⏱ #{task.id} muddati o'zgardi: {fmt_dt(deadline)}")
+    emp = await _me(target.from_user.id)
+    try:
+        if emp is None:
+            raise actions.ActionError(NO_RIGHT)
+        task = await actions.change_deadline(reply.bot, emp, data["task_id"], deadline)
+    except actions.ActionError as exc:
+        await reply.answer(str(exc))
+        return
     text = f"⏱ #{task.id} yangi muddat: {fmt_dt(deadline)} ({fmt_left(deadline, now)})."
-    jobs.notify_topic(reply.bot, task.creator_id, f"⏱ {jobs.tname(task)} muddati o'zgardi: {fmt_dt(deadline)}")
     if isinstance(target, CallbackQuery):
         await _edit(target, text, controls_kb(task))
     else:

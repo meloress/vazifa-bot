@@ -34,6 +34,7 @@ python tests/test_flow.py       # uchidan-uchigacha (lokal Postgres) -> test_flo
 python tests/test_scenarios.py  # chekka holatlar, ruxsatlar, sozlamalar, guruh -> test_scenarios: OK
 python tests/test_claims.py     # montajchi da'vosi (3-modul) -> test_claims: OK
 python tests/test_ratings.py    # ustanovka brigadirining bahosi (TZ §12b) -> test_ratings: OK
+python tests/test_panel.py      # web paneldan vazifa berish/boshqarish (panel.py) -> test_panel: OK
 node --check public/js/app.js
 ```
 
@@ -55,6 +56,8 @@ APScheduler), tekis fayllar. Namuna kerak bo'lsa — o'sha repodan oling (u prod
 | `handlers.py` | chat; catch-all `other` har doim ENG OXIRIDA |
 | `jobs.py` | `tick` (5 daq), statistika cron'lari |
 | `trello.py` | da'vo uchun dostavka vaqti, brigadir bahosi uchun ro'yxat ko'chishlari — Trello'dan FAQAT o'qish (TZ §12a/§12b) |
+| `actions.py` | vazifa yaratish, qabul/qaytarish, bekor, boshqaga, muddat — chat VA web panel shu yerdan o'tadi |
+| `panel.py` | web panel -> `/api/internal/*`: vazifa berish/boshqarish (actions.py orqali) |
 | `webapp.py` | Mini App API; har endpoint huquqni o'zi tekshiradi |
 | `public/` | Mini App (dizayn Trello/Checklist bilan bir xil) |
 
@@ -90,3 +93,14 @@ Kalit: `X-Internal-Key` = HMAC-SHA256(DATABASE_URL, "melores-internal-api") — 
 servisda bir xil, uni bilgan odam baribir bazaga yoza oladi, yangi Railway o'zgaruvchisi kerak emas.
 `/api/internal/` ostiga faqat ruxsat etilgan yo'llar qo'shiladi (`tests/test_internal.py` ro'yxatni
 qotiradi). Faqat summali (ball 0) jarima ham bekor qilinadi (oldin 409 edi).
+
+**2026-12-09 — vazifa paneldan (foydalanuvchi: "botdan emas butun web paneldan bajarish kerak, mini applarda ham
+turaversin").** Chatdagi yaratish va boshqaruv tugmalarining ichi `actions.py`ga ko'chirildi (chat handlerlarida faqat
+chatning o'z javobi qoldi) — panel ham AYNAN shu funksiyalarni chaqiradi, shuning uchun ijrochiga xabar, ball
+(`sync_penalties`), guruh va topic bir xil. `panel.py`: `GET /api/internal/options` (chatdagi "Kimga?" — `service.picker`),
+`POST /api/internal/tasks` (bitta yoki `dep="all"`), `POST /api/internal/tasks/{id}/approve|back|cancel|deadline|reassign`;
+sozlama va guruh — Mini App'ning o'sha handlerlari (`/api/internal/settings`, `/groups`). Vazifa panel loginiga
+bog'langan xodim (`actor_id`) nomidan beriladi — u creator, tekshiruv xabari unga keladi; huquqni panel tekshiradi
+(`panel=True` — `can_manage` so'ralmaydi). Fayl (10 MB gacha): avval vazifa beruvchining o'z chatiga yuboriladi, keyin
+o'sha xabar ijrochiga nusxalanadi (chatdagidek); u botni ochmagan bo'lsa — rad. `client_max_size` 15 MB.
+

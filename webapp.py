@@ -29,6 +29,7 @@ from db import (Employee, VazifaAssignee, VazifaEvent, VazifaGroup, VazifaMedia,
                 VazifaTask, async_session)
 import jobs
 import logic
+import panel
 from logic import OPEN_STATUSES, REFUSED, REVIEW, RUNNING_STATUSES, fmt_ball, fmt_dt, fmt_left
 import service
 
@@ -526,6 +527,7 @@ async def cancel_penalty(request):
 # --- Sozlamalar va guruhlar (TZ §9, §10.5) ----------------------------------------------------
 
 @routes.get("/api/settings")
+@routes.get("/api/internal/settings")  # web panel
 async def get_settings(request):
     _admin(request)
     async with async_session() as session:
@@ -533,6 +535,7 @@ async def get_settings(request):
 
 
 @routes.put("/api/settings")
+@routes.put("/api/internal/settings")  # web panel
 async def put_settings(request):
     _admin(request)
     data = await _body(request)
@@ -554,6 +557,7 @@ async def put_settings(request):
 
 
 @routes.get("/api/groups")
+@routes.get("/api/internal/groups")  # web panel
 async def groups(request):
     _admin(request)
     async with async_session() as session:
@@ -564,6 +568,7 @@ async def groups(request):
 
 
 @routes.delete("/api/groups/{id:\\d+}")
+@routes.delete("/api/internal/groups/{id:\\d+}")  # web panel
 async def delete_group(request):
     _admin(request)
     async with async_session() as session:
@@ -577,10 +582,12 @@ async def _index(request):
 
 
 def create_app(bot=None, bot_username: str = "") -> web.Application:
-    app = web.Application(middlewares=[no_cache, auth])
+    # 15 MB: web paneldan vazifa fayli (10 MB) base64 bilan keladi; Mini App so'rovlari kichik
+    app = web.Application(middlewares=[no_cache, auth], client_max_size=15 * 1024 * 1024)
     app["bot"] = bot  # handlerlarda: request.config_dict["bot"] (request.app["bot"] EMAS)
     app["bot_username"] = bot_username
     app.add_routes(routes)
+    app.add_routes(panel.routes)  # web panel: vazifa berish/boshqarish
     app.router.add_get("/", _index)  # add_static "/" ga index.html bermaydi
     app.router.add_static("/", PUBLIC, show_index=False)
     return app

@@ -1,6 +1,6 @@
 """Web panel -> bot (`/api/internal/*`): kalitsiz/noto'g'ri kalit -> 403, to'g'ri kalit -> "Web panel"
 admin sifatida o'tadi, kalit oddiy `/api/*` yo'lini ochmaydi (u yerda initData kerak), ichki yo'llar
-ro'yxati — faqat jarimani bekor qilish. Bazaga ulanmaydi. `python tests/test_internal.py`.
+ro'yxati — jarima bekor qilish, sozlama/guruh va vazifa berish/boshqarish (panel.py). Bazaga ulanmaydi. `python tests/test_internal.py`.
 """
 
 import asyncio
@@ -48,8 +48,16 @@ async def _run() -> None:
         await runner.cleanup()
 
     internal = {r.canonical: r for r in webapp.create_app().router.resources() if r.canonical.startswith("/api/internal")}
-    assert set(internal) == {"/api/internal/penalties/{id}/cancel"}, internal
+    assert set(internal) == {"/api/internal/penalties/{id}/cancel", "/api/internal/settings", "/api/internal/groups",
+                             "/api/internal/groups/{id}", "/api/internal/options", "/api/internal/tasks",
+                             *(f"/api/internal/tasks/{{id}}/{a}" for a in ("approve", "back", "cancel", "deadline",
+                                                                          "reassign"))}, internal
     assert [x.handler for x in internal["/api/internal/penalties/{id}/cancel"]] == [webapp.cancel_penalty]
+    # sozlama va guruh — Mini App'ning O'SHA handlerlari (admin tekshiruvi bilan)
+    handlers_of = lambda path: sorted({x.handler.__name__ for r in webapp.create_app().router.resources()  # noqa: E731
+                                      if r.canonical == path for x in r})
+    assert handlers_of("/api/internal/settings") == ["get_settings", "put_settings"]
+    assert handlers_of("/api/internal/groups/{id}") == ["delete_group"]
     print("test_internal: OK")
 
 
