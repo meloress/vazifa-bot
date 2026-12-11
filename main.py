@@ -7,6 +7,7 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, BotCommandSc
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 import jobs
+import redirect
 import webapp
 from config import settings
 from db import async_session, init_db
@@ -27,6 +28,9 @@ async def main() -> None:
     if me.username.lower() in FORBIDDEN_BOTS:
         raise SystemExit(f"BOT_TOKEN @{me.username} — bu boshqa botning tokeni! Vazifa uchun alohida bot kerak.")
     logging.info("Vazifa bot: @%s", me.username)
+    if redirect.TARGET:  # bot Trello botga ko'chgan — hech narsa ishlamaydi, faqat yo'naltiradi
+        logging.info("Yo'naltirish rejimi: @%s", redirect.TARGET)
+        return await redirect.run(bot, settings.port)
     jobs.BOT_USERNAME = me.username
 
     await init_db()
